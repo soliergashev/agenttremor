@@ -1,8 +1,7 @@
 """Validate check queries, and run them on a finished sandbox, read-only."""
 
-import re
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -17,43 +16,28 @@ _READ_ACTIONS = frozenset(
     }
 )
 
-# SQLite reports these by name, however they are written in the query.
-_CHANGING_FUNCTIONS = frozenset(
-    {"random", "randomblob", "current_date", "current_time", "current_timestamp"}
+# Their results depend on chance, the clock or the time zone. SQLite reports them
+# by name, however they are written, so no argument needs to be judged.
+_RANDOM_FUNCTIONS = frozenset({"random", "randomblob"})
+_TIME_FUNCTIONS = frozenset(
+    {
+        "current_date",
+        "current_time",
+        "current_timestamp",
+        "date",
+        "datetime",
+        "julianday",
+        "strftime",
+        "time",
+        "timediff",
+        "unixepoch",
+    }
 )
-
-# Date functions, with the position of their first time value. Without a time
-# value, SQLite uses the current time.
-_TIME_VALUE_POSITION = {
-    "date": 0,
-    "time": 0,
-    "datetime": 0,
-    "julianday": 0,
-    "unixepoch": 0,
-    "strftime": 1,
-    "timediff": 0,
-}
-
-_TIME_ZONE_WORDS = ("localtime", "utc")
-_SUBSECOND_WORDS = ("subsec", "subsecond")
 
 # Stops queries that never end. It counts work, not time, so the outcome is the
 # same on every computer.
 _STEPS_PER_TICK = 100_000
 _MAX_TICKS = 300
-
-_TOKEN = re.compile(
-    r"""
-    (?P<skip>\s+ | --[^\n]* | /\*.*?(?:\*/|\Z))
-    | (?P<quoted>'(?:[^']|'')*' | "(?:[^"]|"")*" | `[^`]*` | \[[^\]]*\])
-    | (?P<word>\w+)
-    | (?P<symbol>.)
-    """,
-    re.VERBOSE | re.DOTALL,
-)
-
-SqlValue = int | float | str | bytes | None
-Token = tuple[str, str]  # kind and lower-case text, without quotes
 
 
 def query_problem(query: str, schema: str) -> str | None:
@@ -62,24 +46,18 @@ def query_problem(query: str, schema: str) -> str | None:
     The query is compiled against empty tables but never run.
     """
     query = query.strip().removesuffix(";")
-    clock_use = _clock_use(query)
-    if clock_use:
-        return _non_deterministic(clock_use)
-
-    changing: list[str] = []
+    reasons: list[str] = []
     with closing(sqlite3.connect(":memory:")) as connection:
         connection.executescript(schema)
-        connection.set_authorizer(_read_only_authorizer(changing))
+        connection.set_authorizer(_repeatable_reads_only(reasons))
         try:
             # The query must be one complete statement by itself...
             connection.execute(f"EXPLAIN {query}")
             # ...and a plain SELECT. LIMIT 0 gives the columns without any work.
             cursor = connection.execute(f"SELECT * FROM (\n{query}\n) LIMIT 0")
         except (sqlite3.Error, sqlite3.Warning, ValueError) as error:
-            return f"invalid read-only SQL query: {error}"
+            return reasons[0] if reasons else f"invalid read-only SQL query: {error}"
         columns = len(cursor.description)
-    if changing:
-        return _non_deterministic(f"{changing[0]} is not allowed")
     if columns != 1:
         return f"the query must return exactly one column, not {columns}"
     return None
@@ -136,21 +114,12 @@ def _single_value(
             reasons.append("the query needs too much work and may never end")
         return ticks > _MAX_TICKS
 
-    with closing(sqlite3.connect(":memory:")) as clean:
-        for name in _TIME_VALUE_POSITION:
-            count = 2 if name == "timediff" else -1
-            guarded = _guarded_date_function(name, clean, reasons)
-            connection.create_function(name, count, guarded)
-        changing: list[str] = []
-        connection.set_authorizer(_read_only_authorizer(changing))
-        connection.set_progress_handler(count_work, _STEPS_PER_TICK)
-        try:
-            cursor = connection.execute(query)
-            rows = cursor.fetchmany(2)
-        except (sqlite3.Error, sqlite3.Warning, ValueError) as error:
-            raise _UnusableQuery(reasons[0] if reasons else str(error)) from error
-    if changing:
-        raise _UnusableQuery(_non_deterministic(f"{changing[0]} is not allowed"))
+    connection.set_authorizer(_repeatable_reads_only(reasons))
+    connection.set_progress_handler(count_work, _STEPS_PER_TICK)
+    try:
+        rows = connection.execute(query).fetchmany(2)
+    except (sqlite3.Error, sqlite3.Warning, ValueError) as error:
+        raise _UnusableQuery(reasons[0] if reasons else str(error)) from error
     if not rows:
         raise _UnusableQuery("the query returned no rows, expected exactly one")
     if len(rows) > 1:
@@ -163,112 +132,27 @@ def _single_value(
     raise _UnusableQuery("the query returned binary data")
 
 
-def _guarded_date_function(
-    name: str, clean: sqlite3.Connection, reasons: list[str]
-) -> Callable[..., SqlValue]:
-    """Wrap a SQLite date function so that it cannot read the clock.
+def _repeatable_reads_only(reasons: list[str]) -> Callable[..., int]:
+    """Allow only reading, without functions whose result can change.
 
-    This sees the real arguments, so it also stops a 'now' that was built while
-    the query runs.
+    When it refuses a function, it adds an explanation to `reasons`.
     """
-    position = _TIME_VALUE_POSITION[name]
-
-    def call(*arguments: SqlValue) -> SqlValue:
-        words = [
-            argument.decode(errors="replace").lower()
-            if isinstance(argument, bytes)
-            else str(argument).lower()
-            for argument in arguments
-        ]
-        reason = None
-        if (
-            "now" in words
-            or len(words) <= position
-            or (len(words) == position + 1 and words[position] in _SUBSECOND_WORDS)
-        ):
-            reason = f"{name}() reads the current time"
-        elif any(word in _TIME_ZONE_WORDS for word in words):
-            reason = f"{name}() depends on the time zone of the computer"
-        if reason:
-            reasons.append(_non_deterministic(reason))
-            raise ValueError(reason)
-        marks = ", ".join("?" * len(arguments))
-        row = clean.execute(f"SELECT {name}({marks})", arguments).fetchone()
-        value: SqlValue = row[0]
-        return value
-
-    return call
-
-
-def _read_only_authorizer(changing: list[str]) -> Callable[..., int]:
-    """Allow only reading, and note functions whose result changes."""
 
     def authorize(action: int, _: str | None, name: str | None, *__: object) -> int:
         if action not in _READ_ACTIONS:
             return sqlite3.SQLITE_DENY
-        if action == sqlite3.SQLITE_FUNCTION and name in _CHANGING_FUNCTIONS:
-            changing.append(name)
+        if action == sqlite3.SQLITE_FUNCTION:
+            if name in _RANDOM_FUNCTIONS:
+                reasons.append(f"non-deterministic SQL: {name}() is not allowed")
+                return sqlite3.SQLITE_DENY
+            if name in _TIME_FUNCTIONS:
+                shown = name.upper() if name.startswith("current") else f"{name}()"
+                reasons.append(
+                    f"non-deterministic SQL: {shown} is not allowed, because date "
+                    "and time functions can depend on the clock or the time zone. "
+                    "Compare dates as text instead, such as check_in >= '2030-05-01'"
+                )
+                return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
     return authorize
-
-
-def _non_deterministic(reason: str) -> str:
-    return f"non-deterministic SQL: {reason}, because results must be repeatable"
-
-
-def _clock_use(query: str) -> str | None:
-    """Find date functions that depend on the clock or the time zone.
-
-    SQLite does not say which arguments a function gets, so this reads the text.
-    A query that uses a date function must not contain the text 'now' anywhere,
-    since the value could reach the function indirectly. A 'now' that is built
-    while the query runs, such as 'n' || 'ow', is stopped by `run_checks`.
-    """
-    tokens = list(_tokens(query))
-    uses_date_function = False
-    for index, (kind, name) in enumerate(tokens[:-1]):
-        if kind == "symbol" or name not in _TIME_VALUE_POSITION:
-            continue
-        if tokens[index + 1] != ("symbol", "("):
-            continue
-        uses_date_function = True
-        arguments = _arguments(tokens, index + 2)
-        position = _TIME_VALUE_POSITION[name]
-        if len(arguments) <= position:
-            return f"{name}() without a time value reads the current time"
-        if arguments[position] in [[("quoted", word)] for word in _SUBSECOND_WORDS]:
-            return f"{name}() with only 'subsec' reads the current time"
-    if uses_date_function and ("quoted", "now") in tokens:
-        return "'now' reads the current time"
-    for word in _TIME_ZONE_WORDS:
-        if uses_date_function and ("quoted", word) in tokens:
-            return f"'{word}' depends on the time zone of the computer"
-    return None
-
-
-def _tokens(query: str) -> Iterator[Token]:
-    for match in _TOKEN.finditer(query):
-        kind = match.lastgroup
-        if kind == "quoted":
-            yield kind, match.group()[1:-1].lower()
-        elif kind is not None and kind != "skip":
-            yield kind, match.group().lower()
-
-
-def _arguments(tokens: list[Token], start: int) -> list[list[Token]]:
-    """Split the tokens after an opening bracket into function arguments."""
-    arguments: list[list[Token]] = [[]]
-    depth = 0
-    for token in tokens[start:]:
-        if token == ("symbol", ")"):
-            if depth == 0:
-                break
-            depth -= 1
-        elif token == ("symbol", "("):
-            depth += 1
-        elif token == ("symbol", ",") and depth == 0:
-            arguments.append([])
-            continue
-        arguments[-1].append(token)
-    return arguments if arguments != [[]] else []

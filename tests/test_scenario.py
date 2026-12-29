@@ -201,6 +201,14 @@ def test_invalid_sql_names_the_field(tmp_path: Path, query: str) -> None:
         "timediff('2030-05-01', 'now')",
         "date(coalesce(NULL, 'now'))",
         "(WITH t(x) AS (SELECT 'now') SELECT date(x) FROM t)",
+        # Fixed dates are rejected too, so that no argument needs to be judged.
+        "date(check_in) FROM bookings",
+        "date('2030-05-01', '+1 day')",
+        "strftime('%Y', check_in) FROM bookings",
+        "unixepoch('2030-05-01', 'subsec')",
+        "julianday(max(check_out, check_in)) FROM bookings",
+        "date('n' || 'ow')",
+        "[date](x'6e6f77')",
         # These depend on the time zone of the computer.
         "date('2030-05-01', 'localtime')",
         "datetime('2030-05-01', 'UTC')",
@@ -221,12 +229,9 @@ def test_non_deterministic_sql_names_the_field(tmp_path: Path, expression: str) 
 @pytest.mark.parametrize(
     "query",
     [
-        "SELECT COUNT(*) FROM bookings WHERE date(check_in) = '2030-05-01'",
-        "SELECT date('2030-05-01', '+1 day')",
-        "SELECT strftime('%Y', check_in) FROM bookings",
-        "SELECT unixepoch('2030-05-01', 'subsec')",
-        "SELECT julianday(max(check_out, check_in)) FROM bookings",
+        "SELECT COUNT(*) FROM bookings WHERE check_in >= '2030-05-01'",
         "SELECT COUNT(*) FROM bookings WHERE guest = 'now'",
+        "SELECT COUNT(*) FROM bookings WHERE guest = 'date()'",
         "SELECT COUNT(*) FROM bookings WHERE guest = 'random()'",
         "SELECT COUNT(*) FROM bookings WHERE guest = 'date(''now'')'",
         "SELECT COUNT(*) FROM bookings -- not date('now')",
