@@ -2,6 +2,8 @@
 
 from importlib.metadata import version
 
+from agenttremor.models import AgentReport
+
 __version__ = version("agenttremor")
 
-__all__ = ["__version__"]
+__all__ = ["AgentReport", "__version__"]

@@ -11,7 +11,11 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Soli Ergashev" }]
-dependencies = ["typer>=0.15"]
+dependencies = [
+    "pydantic>=2.10",
+    "pyyaml>=6.0",
+    "typer>=0.15",
+]
 
 [project.urls]
 Repository = "https://github.com/soliergashev/agenttremor"
@@ -20,14 +24,19 @@ Repository = "https://github.com/soliergashev/agenttremor"
 agenttremor = "agenttremor.cli:app"
 
 [dependency-groups]
-dev = ["mypy", "pytest", "ruff"]
+dev = [
+    "mypy",
+    "pytest",
+    "ruff",
+    "types-pyyaml>=6.0.12.20261226",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/agenttremor"]
 
 # An explicit list, so local-only files can never end up in a release.
 [tool.hatch.build.targets.sdist]
-only-include = ["src", "tests", "README.md", "CHANGELOG.md", "LICENSE"]
+only-include = ["src", "tests", "examples", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
