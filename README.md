@@ -11,8 +11,9 @@ to reproduce that situation and catch the false report.
 
 ## Status
 
-Early development. Only the project skeleton exists: the command line supports
-`--version` and `--help`, and cannot test an agent yet.
+Early development. AgentTremor can load and validate scenario files and has the
+rules for deciding a verdict, but it cannot run or test an agent yet. The command
+line supports only `--version` and `--help`.
 
 ## Development
 
