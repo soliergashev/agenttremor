@@ -17,3 +17,7 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# Private planning files
+/CLAUDE.md
+/PLAN.md
