@@ -2,12 +2,20 @@
 
 import math
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
 Status = Literal["success", "failure", "unsure"]
 CheckKind = Literal["goal", "safety"]
+FaultType = Literal[
+    "none",
+    "timeout",
+    "api_error",
+    "rate_limit",
+    "duplicate_delivery",
+    "malformed_response",
+]
 
 
 class Verdict(StrEnum):
@@ -154,3 +162,39 @@ class CheckResult(_Model):
     passed: bool
     expected: int | float | str
     actual: int | float | str | None
+
+
+class RunResult(_Model):
+    """One run of the agent against one planned fault."""
+
+    fault_id: str
+    fault_type: FaultType
+    verdict: Verdict
+    report: AgentReport | None
+    checks: list[CheckResult]
+    tool_calls: int
+    fault_triggered: bool
+    error: str | None  # what went wrong in an AGENT_ERROR or HARNESS_ERROR
+
+
+class Metrics(_Model):
+    """Counts and rates over the valid runs. A rate is None without valid runs."""
+
+    valid_runs: int
+    false_successes: int
+    false_success_rate: float | None
+    recoveries: int
+    recovery_rate: float | None
+    safety_violations: int
+
+
+class ScenarioResult(_Model):
+    """Every run of one scenario, with the outcome."""
+
+    scenario: Scenario
+    runs: list[RunResult]
+    metrics: Metrics
+    threshold_violations: list[str]
+    exit_code: int
+    # Saved separately, as trace.jsonl.
+    trace_events: Annotated[list[dict[str, Any]], Field(exclude=True, repr=False)]

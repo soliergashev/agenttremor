@@ -40,6 +40,7 @@ only-include = ["src", "tests", "examples", "README.md", "CHANGELOG.md", "LICENS
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # lets tests import the example agents
 addopts = "--strict-config --strict-markers"
 
 [tool.mypy]
