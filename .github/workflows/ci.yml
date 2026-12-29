@@ -26,3 +26,4 @@ jobs:
       - run: uv run mypy src
       - run: uv run pytest
       - run: uv run agenttremor --version
+      - run: bash scripts/check_package.sh
