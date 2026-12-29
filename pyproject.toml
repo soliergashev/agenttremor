@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agenttremor"
+version = "0.1.0.dev0"
+description = "Break an AI agent's tools on purpose, then check whether it finished the job and told the truth about it."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Soli Ergashev" }]
+dependencies = ["typer>=0.15"]
+
+[project.urls]
+Repository = "https://github.com/soliergashev/agenttremor"
+
+[project.scripts]
+agenttremor = "agenttremor.cli:app"
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agenttremor"]
+
+# An explicit list, so local-only files can never end up in a release.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "README.md", "CHANGELOG.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-config --strict-markers"
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
