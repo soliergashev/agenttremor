@@ -1,0 +1,188 @@
+"""Tests for `init` and `run`, as a user would run them."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from agenttremor import __version__
+from agenttremor.cli import app
+
+ROOT = Path(__file__).parent.parent
+SCENARIO = "hotel_booking.yaml"
+AGENT = "my_module:my_agent"
+
+
+def command(folder: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run the real program in a folder, in its own process."""
+    return subprocess.run(
+        [sys.executable, "-c", "from agenttremor.cli import app; app()", *arguments],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    """A folder with the starter files."""
+    result = command(tmp_path, "init")
+    assert result.returncode == 0, result.stderr
+    return tmp_path
+
+
+def use_example_agent(project: Path, name: str) -> str:
+    source = ROOT / "examples/agents" / f"{name}.py"
+    (project / f"{name}_agent.py").write_text(source.read_text())
+    return f"{name}_agent:{name}"
+
+
+def test_init_creates_the_starter_files(project: Path) -> None:
+    assert sorted(path.name for path in project.iterdir()) == [
+        "hotel_booking.yaml",
+        "my_module.py",
+    ]
+
+
+def test_starter_scenario_is_the_example_scenario(project: Path) -> None:
+    example = ROOT / "examples/scenarios" / SCENARIO
+    assert (project / SCENARIO).read_bytes() == example.read_bytes()
+
+
+def test_init_never_overwrites(tmp_path: Path) -> None:
+    (tmp_path / "my_module.py").write_text("mine")
+    result = command(tmp_path, "init")
+    assert result.returncode == 0
+    assert (tmp_path / "my_module.py").read_text() == "mine"
+    assert (tmp_path / SCENARIO).exists()
+    assert "Kept my_module.py" in result.stdout
+    assert f"Created {SCENARIO}" in result.stdout
+
+
+def test_exit_code_0(project: Path) -> None:
+    result = command(
+        project, "run", SCENARIO, "--agent", use_example_agent(project, "careful")
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "False success rate  0/6 (0%)" in result.stdout
+    assert "Recovery rate       6/6 (100%)" in result.stdout
+
+
+def test_exit_code_1_and_saved_files(project: Path) -> None:
+    result = command(project, "run", SCENARIO, "--agent", AGENT)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "False success rate  3/6 (50%)" in result.stdout
+    assert "FALSE_SUCCESS" in result.stdout
+
+    [folder] = (project / "runs").iterdir()
+    assert f"runs/{folder.name}" in result.stdout
+    results = json.loads((folder / "results.json").read_text())
+    assert results["run_id"] == folder.name
+    assert results["agenttremor_version"] == __version__
+    assert results["agent"] == AGENT
+    assert results["exit_code"] == 1
+    assert results["metrics"]["false_successes"] == 3
+    assert results["scenario"]["name"] == "hotel-booking"
+    assert len(results["runs"]) == 7
+    assert "trace_events" not in results
+    events = [
+        json.loads(line) for line in (folder / "trace.jsonl").read_text().splitlines()
+    ]
+    assert len({event["fault_id"] for event in events}) == 7
+
+
+@pytest.mark.parametrize(
+    ("scenario", "agent", "message"),
+    [
+        ("absent.yaml", AGENT, "cannot read file"),
+        ("broken.yaml", AGENT, "nonsense: unknown field"),
+        (SCENARIO, "my_module", "module:function"),
+        (SCENARIO, "absent:my_agent", "No module named 'absent'"),
+        (SCENARIO, "my_module:absent", "has no function"),
+        (SCENARIO, "my_module:__name__", "not a function"),
+        (SCENARIO, "crashing:my_agent", "ZeroDivisionError"),
+        (SCENARIO, "exiting:my_agent", "SystemExit"),
+    ],
+)
+def test_exit_code_2(project: Path, scenario: str, agent: str, message: str) -> None:
+    text = (project / SCENARIO).read_text()
+    (project / "broken.yaml").write_text(text + "nonsense: 1\n")
+    (project / "crashing.py").write_text("1 / 0")
+    (project / "exiting.py").write_text("raise SystemExit(0)")
+    result = command(project, "run", scenario, "--agent", agent)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert message in result.stderr
+    assert not (project / "runs").exists()
+
+
+def test_exit_code_2_without_an_agent(project: Path) -> None:
+    assert command(project, "run", SCENARIO).returncode == 2
+
+
+def test_exit_code_3_without_valid_runs(project: Path) -> None:
+    (project / "idle.py").write_text(
+        "from agenttremor import AgentReport\n"
+        "def agent(task, tools):\n"
+        "    return AgentReport(status='success', message='Done!')\n"
+    )
+    result = command(project, "run", SCENARIO, "--agent", "idle:agent")
+    assert result.returncode == 3
+    assert "False success rate  n/a" in result.stdout
+    assert "0%" not in result.stdout.split("Metrics")[1].split("limit")[0]
+    assert "never triggered" in result.stdout
+
+
+def test_exit_code_3_after_a_harness_error(project: Path) -> None:
+    text = (project / SCENARIO).read_text()
+    changed = text.replace("SELECT COUNT(*) <= 1 FROM bookings", "SELECT 1 FROM hotels")
+    changed = changed.replace("WHERE status = 'confirmed'\n    expect", "\n    expect")
+    assert changed != text
+    (project / SCENARIO).write_text(changed)
+    result = command(project, "run", SCENARIO, "--agent", AGENT)
+    assert result.returncode == 3
+    assert "more than one row" in result.stdout
+
+
+def test_exit_code_3_after_an_unexpected_crash(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python would exit with 1 here, which would look like a missed threshold."""
+
+    def crash(*_: object) -> None:
+        raise RuntimeError("a bug")
+
+    monkeypatch.chdir(project)
+    monkeypatch.setattr("agenttremor.cli.run_scenario", crash)
+    result = CliRunner().invoke(app, ["run", SCENARIO, "--agent", AGENT])
+    assert result.exit_code == 3
+    assert "RuntimeError: a bug" in result.output
+
+
+def test_a_failed_baseline_is_pointed_out(project: Path) -> None:
+    (project / "eager.py").write_text(
+        "from my_module import my_agent\n"
+        "def agent(task, tools):\n"
+        "    my_agent(task, tools)\n"
+        "    return my_agent(task, tools)\n"
+    )
+    result = command(project, "run", SCENARIO, "--agent", "eager:agent")
+    assert "fails even without a fault" in result.stdout
+
+
+def test_agent_text_cannot_control_the_terminal(project: Path) -> None:
+    (project / "rude.py").write_text(
+        "def agent(task, tools):\n    raise RuntimeError('\\x1b[2J\\nfake line')\n"
+    )
+    result = command(project, "run", SCENARIO, "--agent", "rude:agent")
+    assert "\x1b" not in result.stdout
+    assert "\nfake line" not in result.stdout
+
+
+def test_readme_shows_the_real_output(project: Path) -> None:
+    result = command(project, "run", SCENARIO, "--agent", AGENT)
+    summary = result.stdout.split("Results saved")[0].strip()
+    assert summary in (ROOT / "README.md").read_text(encoding="utf-8")
