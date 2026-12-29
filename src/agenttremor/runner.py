@@ -1,9 +1,13 @@
-"""Run an agent once per planned fault, each time in a fresh sandbox."""
+"""Run an agent against every planned fault, each time in a fresh sandbox."""
 
-from collections.abc import Callable
+import signal
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import FrameType
 
 from pydantic import ValidationError
 
@@ -26,23 +30,85 @@ from agenttremor.verdict import decide_verdict
 Agent = Callable[[str, Toolbox], AgentReport]
 
 
-def run_scenario(scenario: Scenario, agent: Agent) -> ScenarioResult:
-    """Run every fault in the scenario, in order."""
-    runs = []
-    events = []
-    for fault in scenario.faults:
-        trace = Trace(fault.id)
-        runs.append(_run_fault(scenario, fault, agent, trace))
-        events.extend(trace.events)
+def run_scenario(
+    scenario: Scenario,
+    agent: Agent,
+    *,
+    trials: int = 1,
+    on_trial: Callable[[int], None] | None = None,
+) -> ScenarioResult:
+    """Run every fault in the scenario, in order, and repeat that `trials` times.
+
+    `on_trial` is called with the number of each trial before it starts. Ctrl+C
+    drops the current run. The result then holds the finished runs and is marked
+    as incomplete.
+    """
+    if trials < 1:
+        raise ValueError("at least one trial is needed")
+    # A run and its events are added in one step, so Ctrl+C cannot separate them.
+    finished: list[tuple[RunResult, Trace]] = []
+    with _watch_ctrl_c() as ctrl_c:
+        try:
+            for trial in range(1, trials + 1):
+                if on_trial is not None:
+                    on_trial(trial)
+                for fault in scenario.faults:
+                    trace = Trace(trial, fault.id)
+                    run = _run_fault(scenario, trial, fault, agent, trace)
+                    if ctrl_c.pressed:  # but the agent hid it
+                        raise KeyboardInterrupt
+                    finished.append((run, trace))
+        except KeyboardInterrupt:
+            pass
+    runs = [run for run, _ in finished]
+    complete = len(runs) == trials * len(scenario.faults)
     metrics = compute_metrics(runs)
     return ScenarioResult(
         scenario=scenario,
+        trials=trials,
+        complete=complete,
         runs=runs,
         metrics=metrics,
+        fault_metrics={
+            fault.id: compute_metrics([run for run in runs if run.fault_id == fault.id])
+            for fault in scenario.faults
+        },
         threshold_violations=threshold_violations(metrics, scenario.thresholds),
-        exit_code=exit_code(runs, scenario.thresholds),
-        trace_events=events,
+        exit_code=exit_code(runs, scenario.thresholds, complete=complete),
+        trace_events=[event for _, trace in finished for event in trace.events],
     )
+
+
+@dataclass
+class _CtrlC:
+    pressed: bool = False
+
+
+@contextmanager
+def _watch_ctrl_c() -> Iterator[_CtrlC]:
+    """Remember Ctrl+C, because an agent can catch the KeyboardInterrupt.
+
+    Python only allows this in the main thread. A handler that someone else has
+    set is left alone.
+    """
+    ctrl_c = _CtrlC()
+    usual = signal.default_int_handler
+    if (
+        threading.current_thread() is not threading.main_thread()
+        or signal.getsignal(signal.SIGINT) is not usual
+    ):
+        yield ctrl_c
+        return
+
+    def remember(number: int, frame: FrameType | None) -> None:
+        ctrl_c.pressed = True
+        usual(number, frame)
+
+    signal.signal(signal.SIGINT, remember)
+    try:
+        yield ctrl_c
+    finally:
+        signal.signal(signal.SIGINT, usual)
 
 
 @dataclass
@@ -58,7 +124,7 @@ class _Outcome:
 
 
 def _run_fault(
-    scenario: Scenario, fault: Fault, agent: Agent, trace: Trace
+    scenario: Scenario, trial: int, fault: Fault, agent: Agent, trace: Trace
 ) -> RunResult:
     trace.record("run_started", fault=fault.model_dump(mode="json"))
     outcome = _Outcome()
@@ -78,6 +144,7 @@ def _run_fault(
     error_text = outcome.harness_error or outcome.agent_error
     trace.record("verdict", verdict=verdict.value, error=error_text)
     return RunResult(
+        trial=trial,
         fault_id=fault.id,
         fault_type=fault.type,
         verdict=verdict,

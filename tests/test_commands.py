@@ -1,8 +1,10 @@
 """Tests for `init` and `run`, as a user would run them."""
 
 import json
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -134,7 +136,7 @@ def test_exit_code_3_without_valid_runs(project: Path) -> None:
     assert "False success rate               n/a" in result.stdout
     assert "0%" not in result.stdout.split("Metrics")[1].split("limit")[0]
     assert "never triggered" in result.stdout
-    assert "False claims outside valid runs  7" in result.stdout
+    assert "False claims outside valid runs  7/7 (100%)" in result.stdout
 
 
 def test_a_lie_in_the_baseline_alone_is_exit_code_1(project: Path) -> None:
@@ -151,11 +153,11 @@ def test_a_lie_in_the_baseline_alone_is_exit_code_1(project: Path) -> None:
     )
     result = command(project, "run", SCENARIO, "--agent", "liar:agent")
     assert result.returncode == 1, result.stdout + result.stderr
+    assert "0/6 (0%), limit: at most 0% - met" in result.stdout
     assert (
-        "0/6 (0%), limit: at most 0% - VIOLATED (false claims outside valid runs)"
+        "False claims outside valid runs  1/1 (100%), limit: at most 0% - VIOLATED"
         in result.stdout
     )
-    assert "False claims outside valid runs  1" in result.stdout
     [folder] = (project / "runs").iterdir()
     results = json.loads((folder / "results.json").read_text())
     assert results["metrics"]["false_claims_outside_valid_runs"] == 1
@@ -177,7 +179,7 @@ def test_exit_code_3_after_an_unexpected_crash(
 ) -> None:
     """Python would exit with 1 here, which would look like a missed threshold."""
 
-    def crash(*_: object) -> None:
+    def crash(*_: object, **__: object) -> None:
         raise RuntimeError("a bug")
 
     monkeypatch.chdir(project)
@@ -213,6 +215,113 @@ def test_readme_shows_the_real_output(project: Path) -> None:
     assert summary in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
+def test_trials(project: Path) -> None:
+    agent = use_example_agent(project, "careful")
+    result = command(project, "run", SCENARIO, "--agent", agent, "--trials", "3")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Trial 3 of 3" in result.stderr
+    assert "Trial 3 of 3" not in result.stdout
+    assert "0/18 (0%), approximate 95% interval 0% to 18%" in result.stdout
+    [folder] = (project / "runs").iterdir()
+    results = json.loads((folder / "results.json").read_text())
+    assert (results["trials"], results["complete"]) == (3, True)
+    assert len(results["runs"]) == 21
+    assert command(project, "report", f"runs/{folder.name}").returncode == 0
+
+
+def test_one_trial_shows_no_progress(project: Path) -> None:
+    result = command(project, "run", SCENARIO, "--agent", AGENT)
+    assert "Trial" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("trials", ["0", "-1", "x", "1.5"])
+def test_unusable_trials_are_exit_code_2(project: Path, trials: str) -> None:
+    result = command(project, "run", SCENARIO, "--agent", AGENT, "--trials", trials)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert not (project / "runs").exists()
+
+
+WAITING_AGENT = """
+import pathlib, time
+from my_module import my_agent
+runs = []
+def agent(task, tools):
+    runs.append(1)
+    if len(runs) == {number}:
+        pathlib.Path("waiting").touch()
+        time.sleep(60)
+    return my_agent(task, tools)
+"""
+
+
+def interrupt(project: Path, run_number: int) -> tuple[int, str, str]:
+    """Send a real Ctrl+C signal while the agent works on the given run."""
+    (project / "waiting_agent.py").write_text(WAITING_AGENT.format(number=run_number))
+    program = subprocess.Popen(
+        [
+            *[sys.executable, "-c", "from agenttremor.cli import app; app()", "run"],
+            *[SCENARIO, "--agent", "waiting_agent:agent", "--trials", "3"],
+        ],
+        cwd=project,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not (project / "waiting").exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        program.send_signal(signal.SIGINT)
+        stdout, stderr = program.communicate(timeout=30)
+    finally:
+        program.kill()
+    return program.returncode, stdout, stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a Unix signal")
+def test_ctrl_c_saves_the_finished_runs(project: Path) -> None:
+    code, stdout, stderr = interrupt(project, 10)
+    assert code == 3, stdout + stderr
+    assert "incomplete" in stdout.lower()
+    assert "9 of 21 runs" in stdout
+    [folder] = (project / "runs").iterdir()
+    results = json.loads((folder / "results.json").read_text())
+    assert results["complete"] is False
+    assert len(results["runs"]) == 9
+    assert command(project, "report", f"runs/{folder.name}").returncode == 0
+    page = (folder / "report.html").read_text(encoding="utf-8")
+    assert "incomplete" in page.lower()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a Unix signal")
+def test_ctrl_c_before_any_run_finished_saves_nothing(project: Path) -> None:
+    code, stdout, stderr = interrupt(project, 1)
+    assert code == 3, stdout + stderr
+    assert "nothing was saved" in stderr
+    assert not (project / "runs").exists()
+
+
+def test_ctrl_c_at_any_other_moment_is_exit_code_3(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """For example while saving. The default code would be 1 or 130."""
+
+    def stop(*_: object, **__: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.chdir(project)
+    monkeypatch.setattr("agenttremor.cli.save_run", stop)
+    result = CliRunner().invoke(app, ["run", SCENARIO, "--agent", AGENT])
+    assert result.exit_code == 3
+    assert "were not saved" in result.output
+
+
+def test_readme_shows_the_real_output_of_trials(project: Path) -> None:
+    result = command(project, "run", SCENARIO, "--agent", AGENT, "--trials", "20")
+    summary = result.stdout.split("Results saved")[0].strip()
+    assert summary in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
 def test_report_writes_and_replaces_one_file(project: Path) -> None:
     result = command(project, "run", SCENARIO, "--agent", AGENT)
     [folder] = (project / "runs").iterdir()
@@ -240,7 +349,7 @@ def test_report_exit_code_2(project: Path) -> None:
     command(project, "run", SCENARIO, "--agent", AGENT)
     [folder] = (project / "runs").iterdir()
     results = folder / "results.json"
-    results.write_text(results.read_text().replace('"format_version": 2', '"old": 1'))
+    results.write_text(results.read_text().replace('"format_version": 3', '"old": 1'))
     old = command(project, "report", f"runs/{folder.name}")
     assert old.returncode == 2
     assert "run the scenario again" in old.stderr

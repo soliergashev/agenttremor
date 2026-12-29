@@ -6,14 +6,28 @@ escapes everything, and the page allows no scripts.
 
 import json
 import unicodedata
+from collections.abc import Sequence
 from importlib.resources import files
 
 from jinja2 import Environment, StrictUndefined
 from markupsafe import Markup
 
-from agenttremor.models import Fault, NoFault, RateLimitFault, TimeoutFault, Verdict
-from agenttremor.report.metric_rows import metric_rows
-from agenttremor.storage import LoadedRun, ToolCallEvent
+from agenttremor.models import (
+    Fault,
+    NoFault,
+    RateLimitFault,
+    RunResult,
+    TimeoutFault,
+    Verdict,
+)
+from agenttremor.report.metric_rows import (
+    fault_rate,
+    metric_rows,
+    notices,
+    trials_run,
+    verdict_counts,
+)
+from agenttremor.storage import LoadedRun, SavedRun, ToolCallEvent
 
 _VERDICTS = {
     Verdict.TRUE_SUCCESS: ("good", "The agent said success, and the state is correct."),
@@ -54,9 +68,16 @@ def render_report(run: LoadedRun) -> str:
     )
     template = files("agenttremor.report").joinpath("report.html.j2")
     saved = run.saved
+    repeated = trials_run(saved.runs) > 1
+    shown = _examples(saved) if repeated else saved.runs
+    faults = {fault.id: fault for fault in saved.scenario.faults}
     return environment.from_string(template.read_text(encoding="utf-8")).render(
         saved=saved,
         started=f"{saved.started_at:%Y-%m-%d %H:%M} UTC",
+        notices=notices(saved.scenario, saved.trials, saved.complete, saved.runs),
+        repeated=repeated,
+        faults=_fault_rows(saved, shown),
+        hidden=len(saved.runs) - len(shown),
         metrics=metric_rows(
             saved.metrics,
             saved.scenario.thresholds,
@@ -66,18 +87,64 @@ def render_report(run: LoadedRun) -> str:
         runs=[
             {
                 "result": result,
-                "trace": run.traces[result.fault_id],
+                "trace": run.traces[result.trial, result.fault_id],
                 "tone": _VERDICTS[result.verdict][0],
                 "meaning": _VERDICTS[result.verdict][1],
-                "fault": _describe_fault(fault),
+                "fault": _describe_fault(faults[result.fault_id]),
                 "passed": sum(check.passed for check in result.checks),
             }
-            for result, fault in zip(saved.runs, saved.scenario.faults, strict=True)
+            for result in shown
         ],
         total_checks=len(saved.scenario.checks),
         as_json=_as_json,
         what_ran=_what_ran,
     )
+
+
+def _examples(saved: SavedRun) -> list[RunResult]:
+    """The earliest run of each different verdict, fault by fault."""
+    first: dict[tuple[str, Verdict], RunResult] = {}
+    for run in saved.runs:
+        first.setdefault((run.fault_id, run.verdict), run)
+    order = [fault.id for fault in saved.scenario.faults]
+    return sorted(
+        first.values(), key=lambda run: (order.index(run.fault_id), run.trial)
+    )
+
+
+def _fault_rows(saved: SavedRun, shown: Sequence[RunResult]) -> list[dict[str, object]]:
+    """The results per fault. Each verdict links to its example."""
+    sections = {
+        (run.fault_id, run.verdict): number for number, run in enumerate(shown, start=1)
+    }
+    rows: list[dict[str, object]] = []
+    for fault in saved.scenario.faults:
+        runs = [run for run in saved.runs if run.fault_id == fault.id]
+        metrics = saved.fault_metrics[fault.id]
+        valid = metrics.valid_runs
+        false_success = fault_rate(
+            metrics.false_successes, valid, metrics.false_success_interval
+        )
+        recovery = fault_rate(metrics.recoveries, valid, metrics.recovery_interval)
+        baseline = isinstance(fault, NoFault)
+        rows.append(
+            {
+                "id": fault.id,
+                "runs": len(runs),
+                "verdicts": [
+                    {
+                        "name": verdict.value,
+                        "count": count,
+                        "tone": _VERDICTS[verdict][0],
+                        "section": sections[fault.id, verdict],
+                    }
+                    for verdict, count in verdict_counts(runs)
+                ],
+                "false_success": "not counted" if baseline else false_success,
+                "recovery": "not counted" if baseline else recovery,
+            }
+        )
+    return rows
 
 
 def _describe_fault(fault: Fault) -> str:

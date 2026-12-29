@@ -10,13 +10,15 @@ from typing import Any
 class Trace:
     """The events of one run, in order. Only `time` differs between equal runs."""
 
-    def __init__(self, fault_id: str) -> None:
+    def __init__(self, trial: int, fault_id: str) -> None:
+        self._trial = trial
         self._fault_id = fault_id
         self.events: list[dict[str, Any]] = []
 
     def record(self, event: str, **data: object) -> None:
         self.events.append(
             {
+                "trial": self._trial,
                 "fault_id": self._fault_id,
                 "seq": len(self.events) + 1,
                 "time": datetime.now(UTC).isoformat(),

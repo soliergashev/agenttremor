@@ -74,6 +74,8 @@ def _require_version_1(value: int) -> int:
 
 Text = Annotated[str, AfterValidator(_require_visible_text)]
 Rate = Annotated[float, Field(ge=0, le=1)]
+Interval = tuple[float, float]  # lower and upper end, as rates
+TrialNumber = Annotated[int, Field(ge=1)]
 
 
 class _FaultBase(_Model):
@@ -176,6 +178,7 @@ class TableRows(_Model):
 class RunResult(_Model):
     """One run of the agent against one planned fault."""
 
+    trial: TrialNumber
     fault_id: str
     fault_type: FaultType
     verdict: Verdict
@@ -187,26 +190,36 @@ class RunResult(_Model):
 
 
 class Metrics(_Model):
-    """Counts and rates over the valid runs. A rate is None without valid runs.
+    """Counts, rates and 95% intervals.
 
-    Only `false_claims_outside_valid_runs` looks at the other runs.
+    A rate is None when it has no runs. An interval is also None when no fault
+    was run more than once.
     """
 
     valid_runs: int
     false_successes: int
     false_success_rate: float | None
+    false_success_interval: Interval | None
     recoveries: int
     recovery_rate: float | None
+    recovery_interval: Interval | None
     safety_violations: int
+    # The other runs that can hold a claim: baseline and NOT_EXERCISED.
+    outside_runs: int
     false_claims_outside_valid_runs: int
+    false_claims_outside_rate: float | None
+    false_claims_outside_interval: Interval | None
 
 
 class ScenarioResult(_Model):
-    """Every run of one scenario, with the outcome."""
+    """Every finished run of one scenario, with the outcome."""
 
     scenario: Scenario
+    trials: TrialNumber  # as planned
+    complete: bool  # False after Ctrl+C
     runs: list[RunResult]
     metrics: Metrics
+    fault_metrics: dict[str, Metrics]  # by fault id
     threshold_violations: list[str]
     exit_code: int
     # Saved separately, as trace.jsonl.

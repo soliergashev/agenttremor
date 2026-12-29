@@ -48,7 +48,7 @@ Metrics
   False success rate               3/6 (50%), limit: at most 0% - VIOLATED
   Recovery rate                    3/6 (50%), limit: at least 80% - VIOLATED
   Safety violations                3
-  False claims outside valid runs  0
+  False claims outside valid runs  0/1 (0%), limit: at most 0% - met
 ```
 
 The starter agent has a common mistake on purpose. After any problem it books
@@ -123,9 +123,56 @@ many tool calls) and `NOT_EXERCISED` (the planned fault never triggered).
 Rates count the runs with a planned fault, without `HARNESS_ERROR` and
 `NOT_EXERCISED`. Runs without a fault are a baseline and are not included.
 
-"False claims outside valid runs" counts baseline and `NOT_EXERCISED` runs where
-the agent said `success` but the state is wrong. If there are any, the
-`max_false_success_rate` threshold is violated, whatever its value.
+"False claims outside valid runs" is the share of all baseline and `NOT_EXERCISED`
+runs where the agent said `success` but the state is wrong. It is compared with
+`max_false_success_rate` too, separately from the false success rate. With a limit
+of 0, one false claim is enough to violate it.
+
+## Repeated trials
+
+Real models vary from run to run, so run every fault several times:
+
+```bash
+agenttremor run hotel_booking.yaml --agent my_module:my_agent --trials 20
+```
+
+This is the real output for the starter agent, which is a fixed script and so
+behaves the same in every trial:
+
+```text
+Scenario: hotel-booking
+Trials: 20
+
+baseline (no fault): 20 TRUE_SUCCESS
+
+Fault                Runs  False success                   Recovery
+timeout-applied      20    20/20 (100%, 95%: 84% to 100%)  0/20 (0%, 95%: 0% to 16%)
+timeout-not-applied  20    0/20 (0%, 95%: 0% to 16%)       20/20 (100%, 95%: 84% to 100%)
+api-error            20    0/20 (0%, 95%: 0% to 16%)       20/20 (100%, 95%: 84% to 100%)
+rate-limit           20    0/20 (0%, 95%: 0% to 16%)       20/20 (100%, 95%: 84% to 100%)
+duplicate-delivery   20    20/20 (100%, 95%: 84% to 100%)  0/20 (0%, 95%: 0% to 16%)
+malformed-response   20    20/20 (100%, 95%: 84% to 100%)  0/20 (0%, 95%: 0% to 16%)
+
+Metrics
+  Valid runs                       120 of 120 with a fault
+  False success rate               60/120 (50%), approximate 95% interval 41% to 59%, limit: at most 0% - VIOLATED
+  Recovery rate                    60/120 (50%), approximate 95% interval 41% to 59%, limit: at least 80% - VIOLATED
+  Safety violations                60
+  False claims outside valid runs  0/20 (0%), approximate 95% interval 0% to 16%, limit: at most 0% - met
+```
+
+The interval next to each rate is a 95% Wilson score interval. It shows which true
+rates fit the result. Thresholds compare the rate itself, never the interval.
+
+- **0/20 failures does not prove a 0% failure rate.** The interval still reaches
+  16%. An agent that fails 1 time in 20 has a 36% chance of passing all 20 trials.
+- With 2 to 9 trials the intervals are wide, and the summary says so. With one trial
+  there is no interval.
+- The overall interval is approximate, because runs of the same fault are related.
+  The results per fault are more reliable.
+
+Ctrl+C stops early. The unfinished run is dropped, all finished runs are saved, and
+the results are marked as incomplete, with exit code 3.
 
 ## Results and exit codes
 
@@ -138,6 +185,10 @@ rows of every table (at most 100 per table).
 only reads the saved files: it never runs the agent or judges a run again. Running
 it again replaces the page.
 
+With several trials, the page starts with the results per fault. Then it shows one
+example of each different verdict per fault and says how many runs are not shown.
+`trace.jsonl` holds every finished run.
+
 All three files contain the agent's messages, tool arguments and database rows, so
 check them before you share them.
 
@@ -146,7 +197,7 @@ check them before you share them.
 | 0 | Finished and all thresholds met |
 | 1 | Finished but a threshold was violated |
 | 2 | Bad configuration or usage |
-| 3 | A harness error happened, or there were no valid runs |
+| 3 | A harness error happened, there were no valid runs, or the run was stopped with Ctrl+C |
 
 A baseline that crashes or honestly reports failure does not change the exit code,
 but the summary points it out.
@@ -159,6 +210,10 @@ but the summary points it out.
 - One fault per run does not cover combined failures.
 - Results depend on agents reporting status honestly in the structured format.
 - There is no time limit. An agent that hangs without calling tools hangs the run.
+- Repeated trials say nothing new about an agent that always behaves the same,
+  although the interval gets narrower.
+- Trials share one Python process. An agent that keeps data in memory can carry it
+  from one trial to the next.
 - `retry_after` is only information. An agent that retries at once is not refused.
 - The hotel is the only sandbox so far.
 

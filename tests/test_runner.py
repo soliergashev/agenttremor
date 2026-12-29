@@ -152,14 +152,6 @@ def test_agent_may_use_exactly_the_limit() -> None:
     assert run_scenario(limited, agent).runs[0].error is None
 
 
-def test_ctrl_c_stops_everything() -> None:
-    def agent(task: str, tools: Toolbox) -> AgentReport:
-        raise KeyboardInterrupt
-
-    with pytest.raises(KeyboardInterrupt):
-        run_scenario(scenario("baseline"), agent)
-
-
 @pytest.mark.parametrize(
     "query",
     [

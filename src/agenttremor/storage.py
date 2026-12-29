@@ -16,10 +16,11 @@ from agenttremor.models import (
     Scenario,
     ScenarioResult,
     TableRows,
+    TrialNumber,
 )
 from agenttremor.trace import write_events
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 RESULTS_FILE = "results.json"
 TRACE_FILE = "trace.jsonl"
 
@@ -39,8 +40,11 @@ class SavedRun(BaseModel):
     started_at: datetime
     agent: str
     scenario: Scenario
+    trials: TrialNumber
+    complete: bool
     runs: list[RunResult]
     metrics: Metrics
+    fault_metrics: dict[str, Metrics]
     threshold_violations: list[str]
     exit_code: int
 
@@ -85,7 +89,7 @@ class RunTrace:
 @dataclass(frozen=True)
 class LoadedRun:
     saved: SavedRun
-    traces: dict[str, RunTrace]  # by fault id
+    traces: dict[tuple[int, str], RunTrace]  # by trial and fault id
 
 
 def save_run(result: ScenarioResult, agent: str, started: datetime, root: Path) -> Path:
@@ -98,8 +102,11 @@ def save_run(result: ScenarioResult, agent: str, started: datetime, root: Path) 
         started_at=started,
         agent=agent,
         scenario=result.scenario,
+        trials=result.trials,
+        complete=result.complete,
         runs=result.runs,
         metrics=result.metrics,
+        fault_metrics=result.fault_metrics,
         threshold_violations=result.threshold_violations,
         exit_code=result.exit_code,
     )
@@ -121,8 +128,11 @@ def load_run(folder: Path) -> LoadedRun:
         name = error.filename or folder
         raise StorageError(f"cannot read {name}: {error.strerror}") from error
     for run in saved.runs:
-        if run.fault_id not in traces or not traces[run.fault_id].complete:
-            raise StorageError(f'{trace} is incomplete for the run "{run.fault_id}"')
+        key = (run.trial, run.fault_id)
+        if key not in traces or not traces[key].complete:
+            raise StorageError(
+                f'{trace} is incomplete for trial {run.trial} of "{run.fault_id}"'
+            )
     return LoadedRun(saved, traces)
 
 
@@ -139,16 +149,30 @@ def _parse_results(path: Path) -> SavedRun:
                 f"reads format {FORMAT_VERSION}. Please run the scenario again"
             )
         saved = SavedRun.model_validate_json(content)
-        planned = [fault.id for fault in saved.scenario.faults]
-        if [run.fault_id for run in saved.runs] != planned:
-            raise ValueError("the runs do not match the faults in the scenario")
+        _require_planned_runs(saved)
     except (ValueError, RecursionError) as error:
         raise StorageError(f"{path} is damaged: {_first_line(error)}") from error
     return saved
 
 
-def _parse_trace(path: Path) -> dict[str, RunTrace]:
-    traces: dict[str, RunTrace] = {}
+def _require_planned_runs(saved: SavedRun) -> None:
+    """Runs may only be missing at the end, and only from incomplete results."""
+    faults = [fault.id for fault in saved.scenario.faults]
+    planned = len(faults) * saved.trials
+    in_order = all(
+        (run.trial, run.fault_id)
+        == (index // len(faults) + 1, faults[index % len(faults)])
+        for index, run in enumerate(saved.runs)
+    )
+    enough = len(saved.runs) == planned
+    if not in_order or len(saved.runs) > planned or enough is not saved.complete:
+        raise ValueError("the runs do not match the faults and trials")
+    if list(saved.fault_metrics) != faults:
+        raise ValueError("the metrics do not match the faults in the scenario")
+
+
+def _parse_trace(path: Path) -> dict[tuple[int, str], RunTrace]:
+    traces: dict[tuple[int, str], RunTrace] = {}
     lines = path.read_bytes().splitlines()
     number = 1
     try:
@@ -157,7 +181,7 @@ def _parse_trace(path: Path) -> dict[str, RunTrace]:
             # so replace it here.
             text = json.dumps(json.loads(line), ensure_ascii=False)
             event = json.loads(text.encode(errors="replace"))
-            trace = traces.setdefault(event["fault_id"], RunTrace())
+            trace = traces.setdefault((event["trial"], event["fault_id"]), RunTrace())
             match event["event"]:
                 case "tool_call":
                     trace.steps.append(ToolCallEvent.model_validate(event))

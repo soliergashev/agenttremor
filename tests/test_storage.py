@@ -95,16 +95,18 @@ def test_save_and_load_give_back_the_same_run(tmp_path: Path) -> None:
     folder = save_run(result, "naive:naive", STARTED, tmp_path)
     loaded = load_run(folder)
     saved = loaded.saved
-    assert (saved.format_version, FORMAT_VERSION) == (2, 2)
+    assert (saved.format_version, FORMAT_VERSION) == (3, 3)
     assert (saved.run_id, saved.agent) == (folder.name, "naive:naive")
     assert saved.started_at == STARTED
     assert saved.scenario == result.scenario
     assert saved.runs == result.runs
     assert saved.metrics == result.metrics
+    assert saved.fault_metrics == result.fault_metrics
+    assert (saved.trials, saved.complete) == (1, True)
     assert saved.threshold_violations == result.threshold_violations
     assert saved.exit_code == result.exit_code == 1
 
-    trace = loaded.traces["timeout-applied"]
+    trace = loaded.traces[1, "timeout-applied"]
     assert len(trace.steps) == 2
     assert trace.tables is not None
     bookings = next(table for table in trace.tables if table.name == "bookings")
@@ -147,7 +149,7 @@ def test_damaged_files(folder: Path, name: str, content: bytes | None) -> None:
         load_run(folder)
 
 
-@pytest.mark.parametrize("version", [1, 3, None, "2"])
+@pytest.mark.parametrize("version", [1, 2, 4, None, "3"])
 def test_other_formats_ask_for_a_new_run(folder: Path, version: object) -> None:
     edit_results(folder, format_version=version)
     with pytest.raises(StorageError, match="run the scenario again"):

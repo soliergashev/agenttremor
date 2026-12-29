@@ -93,7 +93,7 @@ def test_each_fault_says_how_often_the_tool_ran(naive_html: str) -> None:
 def test_summary_shows_the_saved_metrics(naive_html: str) -> None:
     text = squeeze(Page(naive_html).text)
     assert "3/6 (50%), limit: at most 0% - VIOLATED" in text
-    assert "False claims outside valid runs 0" in text
+    assert "False claims outside valid runs 0/1 (0%), limit: at most 0% - met" in text
     assert "2030-01-02 03:04 UTC" in text
 
 

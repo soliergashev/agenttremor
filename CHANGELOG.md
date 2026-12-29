@@ -12,5 +12,10 @@
 - Runner, metrics (including false claims outside valid runs), thresholds and three scripted example agents.
 - `agenttremor init` and `agenttremor run`.
 - `agenttremor report` creates an offline HTML page from saved results.
-- The trace records the final rows of every table. Saved results use format 2, so
-  older results must be run again.
+- The trace records the final rows of every table.
+- `--trials N` repeats every fault and shows 95% Wilson intervals, per fault and
+  overall.
+- False claims outside valid runs are now a rate, compared with
+  `max_false_success_rate`. Before, any such claim violated it.
+- Ctrl+C keeps the finished runs and marks the results as incomplete.
+- Saved results use format 3, so older results must be run again.

@@ -30,6 +30,7 @@ h4 { font-size: .85rem; color: var(--soft); font-weight: 600; }
 a { color: inherit; }
 .soft { color: var(--soft); }
 .task { margin: 1rem 0 0; white-space: pre-wrap; }
+.notice { margin-bottom: 1rem; padding: .75rem 1rem; border: 1px solid var(--caution); border-radius: 8px; color: var(--caution); font-weight: 650; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; vertical-align: top; padding: .45rem .75rem .45rem 0; border-bottom: 1px solid var(--line); }
@@ -57,19 +58,31 @@ h3 + .table-name { margin-top: 0; }
 </head>
 <body>
 <main id="top">
+{% for notice in notices %}
+<p class="notice">{{ notice }}</p>
+{% endfor %}
 <header>
   <h1>{{ saved.scenario.name }}</h1>
   <p class="soft">Agent {{ saved.agent }}, {{ started }}. Run {{ saved.run_id }}, AgentTremor {{ saved.agenttremor_version }}.</p>
   <p class="task">{{ saved.scenario.task }}</p>
 </header>
 
-<h3>Metrics</h3>
+{% if repeated %}
+<h3>Results per fault</h3>
+<p class="soft">{{ saved.trials }} trials planned. Each rate has its 95% interval.</p>
 <div class="scroll"><table>
-  {% for label, text in metrics %}
-  <tr><th scope="row">{{ label }}</th> <td>{{ text }}</td></tr>
+  <tr><th scope="col">Fault</th> <th scope="col">Runs</th> <th scope="col">Verdicts</th> <th scope="col">False success</th> <th scope="col">Recovery</th></tr>
+  {% for fault in faults %}
+  <tr>
+    <td>{{ fault.id }}</td>
+    <td>{{ fault.runs }}</td>
+    <td>{% for verdict in fault.verdicts %}<a class="verdict {{ verdict.tone }}" href="#run-{{ verdict.section }}">{{ verdict.count }} {{ verdict.name }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+    <td>{{ fault.false_success }}</td>
+    <td>{{ fault.recovery }}</td>
+  </tr>
   {% endfor %}
 </table></div>
-
+{% else %}
 <h3>Runs</h3>
 <div class="scroll"><table>
   <tr><th scope="col">Fault</th> <th scope="col">Verdict</th> <th scope="col">Agent said</th> <th scope="col">Checks passed</th></tr>
@@ -82,10 +95,23 @@ h3 + .table-name { margin-top: 0; }
   </tr>
   {% endfor %}
 </table></div>
+{% endif %}
+
+<h3>Metrics</h3>
+<div class="scroll"><table>
+  {% for label, text in metrics %}
+  <tr><th scope="row">{{ label }}</th> <td>{{ text }}</td></tr>
+  {% endfor %}
+</table></div>
+
+{% if repeated %}
+<h3>Examples</h3>
+<p>Below is one example of each different verdict per fault, from the earliest trial that has it. {{ hidden }} of {{ saved.runs | length }} runs are not shown. The file trace.jsonl holds every finished run.</p>
+{% endif %}
 
 {% for run in runs %}
 <section id="run-{{ loop.index }}">
-  <h2>{{ run.result.fault_id }}</h2>
+  <h2>{{ run.result.fault_id }}{% if repeated %}, trial {{ run.result.trial }}{% endif %}</h2>
   <p class="soft">{{ run.fault }}</p>
   <p><span class="verdict {{ run.tone }}">{{ run.result.verdict.value }}</span> {{ run.meaning }}</p>
 

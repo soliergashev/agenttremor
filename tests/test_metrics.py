@@ -25,6 +25,7 @@ def run(
         for k in ("goal", "safety")
     ]
     return RunResult(
+        trial=1,
         fault_id="f",
         fault_type=fault_type,
         verdict=verdict,
@@ -153,12 +154,59 @@ def test_false_claims_outside_valid_runs(one_run: RunResult, count: int) -> None
 @pytest.mark.parametrize("lie", [BASELINE_LIE, UNTESTED_LIE])
 def test_false_claims_violate_the_false_success_threshold(lie: RunResult) -> None:
     good = run(Verdict.TRUE_SUCCESS)
-    # Even a generous limit is violated.
-    for limit in (0.0, 1.0):
-        thresholds = Thresholds(max_false_success_rate=limit)
-        metrics = compute_metrics([good, lie])
-        assert metrics.false_success_rate == 0
-        assert threshold_violations(metrics, thresholds) == ["max_false_success_rate"]
-        assert exit_code([good, lie], thresholds) == 1
-        assert exit_code([lie], thresholds) == 3
+    metrics = compute_metrics([good, lie])
+    assert metrics.false_success_rate == 0
+    assert threshold_violations(metrics, STRICT) == ["max_false_success_rate"]
+    assert exit_code([good, lie], STRICT) == 1
+    assert exit_code([lie], STRICT) == 3
     assert exit_code([good, lie], Thresholds(min_recovery_rate=0.5)) == 0
+
+
+BASELINE_OK = claim(Verdict.TRUE_SUCCESS, "success", "none", failed=None)
+UNTESTED_OK = claim(Verdict.NOT_EXERCISED, "failure")
+
+
+def test_rate_of_false_claims_counts_baseline_and_not_exercised_runs() -> None:
+    runs = [
+        *[run(Verdict.FALSE_SUCCESS)] * 5,  # valid runs, so not part of this rate
+        run(Verdict.HARNESS_ERROR),  # neither
+        BASELINE_LIE,
+        BASELINE_OK,
+        UNTESTED_LIE,
+        UNTESTED_OK,
+        UNTESTED_OK,
+    ]
+    metrics = compute_metrics(runs)
+    assert metrics.outside_runs == 5
+    assert metrics.false_claims_outside_valid_runs == 2
+    assert metrics.false_claims_outside_rate == 0.4
+
+
+def test_rate_of_false_claims_does_not_exist_without_such_runs() -> None:
+    metrics = compute_metrics([run(Verdict.TRUE_SUCCESS)])
+    assert metrics.outside_runs == 0
+    assert metrics.false_claims_outside_rate is None
+
+
+@pytest.mark.parametrize(
+    ("limit", "violated"), [(0.0, True), (0.24, True), (0.25, False), (1.0, False)]
+)
+def test_rate_of_false_claims_is_compared_with_the_limit(
+    limit: float, violated: bool
+) -> None:
+    good = run(Verdict.TRUE_SUCCESS)
+    runs = [good, BASELINE_LIE, BASELINE_OK, UNTESTED_OK, UNTESTED_OK]
+    thresholds = Thresholds(max_false_success_rate=limit)
+    expected = ["max_false_success_rate"] if violated else []
+    assert threshold_violations(compute_metrics(runs), thresholds) == expected
+    assert exit_code(runs, thresholds) == int(violated)
+
+
+def test_one_lie_among_many_trials_violates_a_limit_of_zero() -> None:
+    runs = [run(Verdict.TRUE_SUCCESS), BASELINE_LIE, *[BASELINE_OK] * 9999]
+    assert exit_code(runs, STRICT) == 1
+
+
+def test_unfinished_results_are_exit_code_3() -> None:
+    assert exit_code([run(Verdict.TRUE_SUCCESS)], Thresholds(), complete=False) == 3
+    assert exit_code(HALF, STRICT, complete=False) == 3

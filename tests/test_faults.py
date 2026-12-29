@@ -55,7 +55,7 @@ def sandbox(tmp_path: Path) -> Iterator[Sandbox]:
 
 
 def make_layer(sandbox: Sandbox, limit: int = 20, **fault: object) -> FaultLayer:
-    return FaultLayer(sandbox, make_fault(**fault), limit, Trace("f"))
+    return FaultLayer(sandbox, make_fault(**fault), limit, Trace(1, "f"))
 
 
 def count_bookings(sandbox: Sandbox) -> object:

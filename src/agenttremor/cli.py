@@ -18,6 +18,7 @@ from agenttremor.storage import StorageError, load_run, save_run
 
 BAD_USAGE = 2
 HARNESS_FAILED = 3
+NOTHING_SAVED = "Stopped before any run finished, so nothing was saved"
 STARTER_FILES = ("hotel_booking.yaml", "my_module.py")
 
 app = typer.Typer(name="agenttremor", add_completion=False)
@@ -73,23 +74,42 @@ def run(
         str,
         typer.Option(help="The agent to test, written as module:function."),
     ],
+    trials: Annotated[
+        int, typer.Option(min=1, help="How often to run every fault.")
+    ] = 1,
 ) -> None:
     """Run an agent against every fault in a scenario.
 
+    Ctrl+C stops early and saves the finished runs.
+
     Exit codes: 0 all thresholds met, 1 a threshold was violated, 2 bad
-    configuration or usage, 3 a harness error or no valid runs.
+    configuration or usage, 3 a harness error, no valid runs or stopped early.
     """
+
+    def show_progress(trial: int) -> None:
+        if trials > 1:
+            typer.echo(f"Trial {trial} of {trials}", err=True)
+
     try:
         loaded = load_scenario(scenario)
         function = _load_agent(agent)
     except (ScenarioError, _AgentLoadError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(BAD_USAGE) from error
+    except KeyboardInterrupt as error:
+        raise _stopped(NOTHING_SAVED) from error
     try:
         started = datetime.now(UTC)
-        result = run_scenario(loaded, function)
+        result = run_scenario(loaded, function, trials=trials, on_trial=show_progress)
+    except Exception as error:
+        raise _harness_failure(error) from error
+    if not result.runs:
+        raise _stopped(NOTHING_SAVED)
+    try:
         typer.echo(format_summary(result))
         folder = save_run(result, agent, started, Path("runs"))
+    except KeyboardInterrupt as error:
+        raise _stopped("Stopped, so the results were not saved completely") from error
     except Exception as error:
         raise _harness_failure(error) from error
     typer.echo("")
@@ -125,6 +145,12 @@ def _harness_failure(error: Exception) -> typer.Exit:
     """Explain a crash. Python would exit with 1: "a threshold was violated"."""
     message = f"{type(error).__name__}: {error}"
     typer.echo(f"Error: AgentTremor failed with {message}", err=True)
+    return typer.Exit(HARNESS_FAILED)
+
+
+def _stopped(message: str) -> typer.Exit:
+    """Explain Ctrl+C. Without this, the exit code would have another meaning."""
+    typer.echo(message, err=True)
     return typer.Exit(HARNESS_FAILED)
 
 
