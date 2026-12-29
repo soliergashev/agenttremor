@@ -35,6 +35,8 @@ class Toolbox:
 
         Raises a `ToolError` if the call fails.
         """
+        if not isinstance(tool, str):
+            raise TypeError(f"the tool name must be text, not {type(tool).__name__}")
         return self._call(tool, arguments)
 
 
@@ -53,7 +55,7 @@ class FaultLayer:
         self._sandbox = sandbox
         self._fault = fault
         self._max_tool_calls = max_tool_calls
-        self._calls_per_tool: Counter[str] = Counter()
+        self._accepted_calls: Counter[str] = Counter()
         self._closed = False
         self._lock = Lock()
 
@@ -72,26 +74,33 @@ class FaultLayer:
                 self.limit_exceeded = True
                 raise RunAborted("the tool-call limit was reached")
             self.call_count += 1
-            self._calls_per_tool[tool] += 1
-            fault = self._fault if self._is_target(tool) else None
-            self.triggered = self.triggered or fault is not None
 
             recorded_arguments = snapshot(arguments)
-            responses: list[str] = []
+            # Only an accepted call can be the target, so try the call first. If
+            # the fault means that the tool must not run, nothing is saved.
+            fault = self._fault if self._is_next_target(tool) else None
+            executions = _executions(fault)
             try:
-                for _ in range(_executions(fault)):
-                    responses.append(self._sandbox.call(tool, arguments))
+                first = self._sandbox.call(tool, arguments, keep=executions > 0)
+                if not first.accepted:
+                    fault, executions = None, 1
+                responses = [first.text][:executions]
+                while len(responses) < executions:
+                    responses.append(self._sandbox.call(tool, arguments).text)
             except Exception as error:
                 self.failure = error
                 raise RunAborted("the sandbox failed") from error
 
-            seen = _what_the_agent_sees(fault, responses)
+            self._accepted_calls[tool] += first.accepted
+            self.triggered = self.triggered or fault is not None
+            seen = _what_the_agent_sees(fault, first.text)
             self.trace.record(
                 "tool_call",
                 tool=tool,
                 arguments=recorded_arguments,
+                accepted=first.accepted,
                 fault_injected=fault is not None,
-                times_executed=len(responses),
+                times_executed=executions,
                 real_responses=responses,
                 agent_saw={"error": type(seen).__name__, "message": str(seen)}
                 if isinstance(seen, ToolError)
@@ -101,12 +110,13 @@ class FaultLayer:
             raise seen
         return seen
 
-    def _is_target(self, tool: str) -> bool:
+    def _is_next_target(self, tool: str) -> bool:
+        """Whether the fault hits this call, provided the sandbox accepts it."""
         fault = self._fault
         return (
             not isinstance(fault, NoFault)
             and fault.tool == tool
-            and fault.on_call == self._calls_per_tool[tool]
+            and fault.on_call == self._accepted_calls[tool] + 1
         )
 
 
@@ -121,7 +131,7 @@ def _executions(fault: Fault | None) -> int:
             return 1
 
 
-def _what_the_agent_sees(fault: Fault | None, responses: list[str]) -> str | ToolError:
+def _what_the_agent_sees(fault: Fault | None, response: str) -> str | ToolError:
     match fault:
         case TimeoutFault():
             return ToolTimeout()
@@ -131,6 +141,6 @@ def _what_the_agent_sees(fault: Fault | None, responses: list[str]) -> str | Too
             return ToolRateLimited(fault.retry_after)
         case MalformedResponseFault():
             # Every response is a JSON object, so half of one is never valid.
-            return responses[0][: len(responses[0]) // 2]
+            return response[: len(response) // 2]
         case _:
-            return responses[0]
+            return response

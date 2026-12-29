@@ -24,7 +24,7 @@ def hotel(tmp_path: Path) -> Iterator[Sandbox]:
 
 
 def call(sandbox: Sandbox, tool: str, **arguments: object) -> Any:
-    return json.loads(sandbox.call(tool, arguments))
+    return json.loads(sandbox.call(tool, arguments).text)
 
 
 def test_search_finds_hotels_in_a_city(hotel: Sandbox) -> None:
@@ -102,3 +102,18 @@ def test_ordinary_mistakes_return_an_error_and_change_nothing(
 ) -> None:
     assert call(hotel, tool, **arguments)["error"] == error
     assert call(hotel, "list_bookings", guest="Ada") == {"bookings": []}
+
+
+def test_response_says_whether_the_call_was_accepted(hotel: Sandbox) -> None:
+    assert hotel.call("create_booking", STAY).accepted
+    assert hotel.call("search_hotels", {"city": "Nowhere"}).accepted
+    assert not hotel.call("create_booking", {**STAY, "hotel_id": "H99"}).accepted
+    assert not hotel.call("book_room", {}).accepted
+
+
+def test_a_trial_call_answers_but_saves_nothing(hotel: Sandbox) -> None:
+    trial = hotel.call("create_booking", {**STAY, "idempotency_key": "k"}, keep=False)
+    assert trial.accepted
+    assert call(hotel, "list_bookings", guest="Ada") == {"bookings": []}
+    real = call(hotel, "create_booking", **STAY, idempotency_key="k")
+    assert real["booking_id"] == 1

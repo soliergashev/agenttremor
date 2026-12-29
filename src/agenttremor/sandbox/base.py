@@ -23,6 +23,14 @@ class SandboxDefinition:
     tools: Mapping[str, Tool]
 
 
+@dataclass(frozen=True)
+class Response:
+    """A tool's answer as JSON text, and whether the sandbox accepted the call."""
+
+    text: str
+    accepted: bool
+
+
 class Sandbox:
     """One fresh sandbox, stored in its own new SQLite file."""
 
@@ -47,21 +55,35 @@ class Sandbox:
     def close(self) -> None:
         self._connection.close()
 
-    def call(self, tool: str, arguments: Mapping[str, object]) -> str:
-        """Run a tool and return its response as JSON text.
+    def call(
+        self, tool: str, arguments: Mapping[str, object], *, keep: bool = True
+    ) -> Response:
+        """Run a tool. With `keep=False`, find out the answer but save nothing.
 
-        Ordinary mistakes, such as a wrong argument, are normal responses with
-        an "error" field. Exceptions are kept for injected faults.
+        Ordinary mistakes, such as a wrong argument, are rejected with a normal
+        response that has an "error" field. Exceptions are kept for injected
+        faults.
         """
+        self._connection.execute("SAVEPOINT tool_call")
+        accepted = False
+        try:
+            response = self._answer(tool, arguments)
+            accepted = "error" not in response
+        finally:
+            if not (accepted and keep):
+                self._connection.execute("ROLLBACK TO tool_call")
+            self._connection.execute("RELEASE tool_call")
+        return Response(json.dumps(response), accepted)
+
+    def _answer(self, tool: str, arguments: Mapping[str, object]) -> dict[str, object]:
         function = self._tools.get(tool)
         if function is None:
-            return json.dumps({"error": "unknown_tool", "detail": tool})
+            return {"error": "unknown_tool", "detail": tool}
         try:
-            response = function(self._connection, **arguments)
+            return function(self._connection, **arguments)
         except ValidationError as error:
             detail = "; ".join(
                 f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
                 for item in error.errors()
             )
-            response = {"error": "invalid_arguments", "detail": detail}
-        return json.dumps(response)
+            return {"error": "invalid_arguments", "detail": detail}

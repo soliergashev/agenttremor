@@ -3,6 +3,7 @@
 import json
 import traceback
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -250,3 +251,75 @@ def test_trace_events_are_numbered_json_lines(sandbox: Sandbox, tmp_path: Path) 
         ("f", 2),
     ]
     assert all("time" in event for event in events)
+
+
+BAD_DATES = {**STAY, "check_in": "May 1"}
+
+
+@pytest.mark.parametrize("fault", ALL_FAULTS)
+def test_rejected_call_passes_through_and_keeps_the_fault(
+    sandbox: Sandbox, fault: dict[str, object]
+) -> None:
+    layer = make_layer(sandbox, **fault)
+    response = json.loads(layer.toolbox.call("create_booking", **BAD_DATES))
+    assert response["error"] == "invalid_dates"
+    assert not layer.triggered
+    assert count_bookings(sandbox) == 0
+
+    with suppress(ToolError):
+        layer.toolbox.call("create_booking", **STAY)
+    assert layer.triggered
+    rejected, accepted = tool_calls(layer)
+    assert (rejected["accepted"], rejected["fault_injected"]) == (False, False)
+    assert (accepted["accepted"], accepted["fault_injected"]) == (True, True)
+
+
+def test_on_call_counts_only_accepted_calls(sandbox: Sandbox) -> None:
+    layer = make_layer(sandbox, type="api_error", on_call=2)
+    layer.toolbox.call("create_booking", **BAD_DATES)
+    layer.toolbox.call("create_booking", **STAY)
+    layer.toolbox.call("create_booking", **BAD_DATES)
+    layer.toolbox.call("create_booking", guest="Ada")
+    assert not layer.triggered
+    with pytest.raises(ToolServerError):
+        layer.toolbox.call("create_booking", **STAY)
+    assert count_bookings(sandbox) == 1
+
+
+def test_rejected_calls_count_toward_the_limit(sandbox: Sandbox) -> None:
+    layer = make_layer(sandbox, limit=2, type="none")
+    layer.toolbox.call("create_booking", **BAD_DATES)
+    layer.toolbox.call("book_room")
+    with pytest.raises(RunAborted):
+        layer.toolbox.call("create_booking", **STAY)
+    assert layer.limit_exceeded
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        {"type": "timeout", "applied": False},
+        {"type": "api_error"},
+        {"type": "rate_limit", "retry_after": 5},
+    ],
+)
+def test_faults_that_must_not_execute_leave_no_mark(
+    sandbox: Sandbox, fault: dict[str, object]
+) -> None:
+    layer = make_layer(sandbox, **fault)
+    with pytest.raises(ToolError):
+        layer.toolbox.call("create_booking", **STAY, idempotency_key="k")
+    assert count_bookings(sandbox) == 0
+    [event] = tool_calls(layer)
+    assert (event["times_executed"], event["real_responses"]) == (0, [])
+    again = json.loads(
+        layer.toolbox.call("create_booking", **STAY, idempotency_key="k")
+    )
+    assert again == BOOKING
+
+
+def test_tool_name_must_be_text(sandbox: Sandbox) -> None:
+    layer = make_layer(sandbox, type="none")
+    with pytest.raises(TypeError):
+        layer.toolbox.call(["create_booking"])  # type: ignore[arg-type]
+    assert layer.failure is None

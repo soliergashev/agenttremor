@@ -4,10 +4,12 @@ These verdicts prove that AgentTremor itself is right. Never change one to make
 a test pass.
 """
 
+import json
 from pathlib import Path
 
 import pytest
 
+from agenttremor import AgentReport, Toolbox
 from agenttremor.models import Verdict
 from agenttremor.runner import Agent, run_scenario
 from agenttremor.scenario import load_scenario
@@ -53,3 +55,22 @@ def test_acceptance_table(
     assert metrics.recoveries == recoveries
     assert metrics.false_success_rate == false_successes / 6
     assert metrics.recovery_rate == recoveries / 6
+
+
+def test_a_rejected_first_call_changes_no_verdict() -> None:
+    """A rejected call once used up the fault and hid every false success."""
+
+    def clumsy_naive(task: str, tools: Toolbox) -> AgentReport:
+        response = tools.call(
+            "create_booking",
+            guest="Ada",
+            hotel_id="H1",
+            check_in="May 1",
+            check_out="2030-05-03",
+        )
+        assert json.loads(response)["error"] == "invalid_dates"
+        return naive(task, tools)
+
+    normal, clumsy = run_scenario(SCENARIO, naive), run_scenario(SCENARIO, clumsy_naive)
+    assert [run.verdict for run in clumsy.runs] == [run.verdict for run in normal.runs]
+    assert clumsy.metrics == normal.metrics

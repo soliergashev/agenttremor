@@ -187,7 +187,7 @@ def test_harness_error_wins_over_agent_error() -> None:
 def test_failure_inside_a_tool_is_a_harness_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fail(*_: object) -> str:
+    def fail(*_: object, **__: object) -> str:
         raise RuntimeError("a bug in the sandbox")
 
     def forgiving(task: str, tools: Toolbox) -> AgentReport:
