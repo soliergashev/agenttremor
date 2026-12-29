@@ -201,6 +201,9 @@ def test_invalid_sql_names_the_field(tmp_path: Path, query: str) -> None:
         "timediff('2030-05-01', 'now')",
         "date(coalesce(NULL, 'now'))",
         "(WITH t(x) AS (SELECT 'now') SELECT date(x) FROM t)",
+        # These depend on the time zone of the computer.
+        "date('2030-05-01', 'localtime')",
+        "datetime('2030-05-01', 'UTC')",
         # With no time value, SQLite uses the current time.
         "date()",
         "datetime( )",
