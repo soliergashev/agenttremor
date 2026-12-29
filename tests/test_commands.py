@@ -68,14 +68,14 @@ def test_exit_code_0(project: Path) -> None:
         project, "run", SCENARIO, "--agent", use_example_agent(project, "careful")
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "False success rate  0/6 (0%)" in result.stdout
-    assert "Recovery rate       6/6 (100%)" in result.stdout
+    assert "False success rate               0/6 (0%)" in result.stdout
+    assert "Recovery rate                    6/6 (100%)" in result.stdout
 
 
 def test_exit_code_1_and_saved_files(project: Path) -> None:
     result = command(project, "run", SCENARIO, "--agent", AGENT)
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "False success rate  3/6 (50%)" in result.stdout
+    assert "False success rate               3/6 (50%)" in result.stdout
     assert "FALSE_SUCCESS" in result.stdout
 
     [folder] = (project / "runs").iterdir()
@@ -131,9 +131,34 @@ def test_exit_code_3_without_valid_runs(project: Path) -> None:
     )
     result = command(project, "run", SCENARIO, "--agent", "idle:agent")
     assert result.returncode == 3
-    assert "False success rate  n/a" in result.stdout
+    assert "False success rate               n/a" in result.stdout
     assert "0%" not in result.stdout.split("Metrics")[1].split("limit")[0]
     assert "never triggered" in result.stdout
+    assert "False claims outside valid runs  7" in result.stdout
+
+
+def test_a_lie_in_the_baseline_alone_is_exit_code_1(project: Path) -> None:
+    use_example_agent(project, "careful")
+    (project / "liar.py").write_text(
+        "from agenttremor import AgentReport\n"
+        "from careful_agent import careful\n"
+        "runs = []\n"
+        "def agent(task, tools):\n"
+        "    runs.append(task)\n"
+        "    if len(runs) == 1:\n"
+        "        return AgentReport(status='success', message='Done!')\n"
+        "    return careful(task, tools)\n"
+    )
+    result = command(project, "run", SCENARIO, "--agent", "liar:agent")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (
+        "0/6 (0%), limit: at most 0% - VIOLATED (false claims outside valid runs)"
+        in result.stdout
+    )
+    assert "False claims outside valid runs  1" in result.stdout
+    [folder] = (project / "runs").iterdir()
+    results = json.loads((folder / "results.json").read_text())
+    assert results["metrics"]["false_claims_outside_valid_runs"] == 1
 
 
 def test_exit_code_3_after_a_harness_error(project: Path) -> None:

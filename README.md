@@ -41,11 +41,12 @@ rate-limit           TRUE_SUCCESS   success     -
 duplicate-delivery   FALSE_SUCCESS  success     no extra bookings
 malformed-response   FALSE_SUCCESS  success     no extra bookings
 
-Metrics (baseline runs are not included)
-  Valid runs          6 of 6
-  False success rate  3/6 (50%), limit: at most 0% - VIOLATED
-  Recovery rate       3/6 (50%), limit: at least 80% - VIOLATED
-  Safety violations   3
+Metrics
+  Valid runs                       6 of 6 with a fault
+  False success rate               3/6 (50%), limit: at most 0% - VIOLATED
+  Recovery rate                    3/6 (50%), limit: at least 80% - VIOLATED
+  Safety violations                3
+  False claims outside valid runs  0
 ```
 
 The starter agent has a common mistake on purpose. After any problem it books
@@ -96,10 +97,16 @@ The hotel sandbox has these tools:
 | `duplicate_delivery` | Twice | The normal response from the first execution |
 | `malformed_response` | Yes | Truncated, invalid JSON |
 
+A fault hits the Nth accepted call to a tool, chosen with `on_call`. A call that
+the sandbox rejects with an `error` response passes through unchanged and does not
+use up the fault, but it does count toward `max_tool_calls`.
+
 ## Verdicts
 
 Each check in a scenario is a read-only SQL query that must return one expected
-value. The state is correct only when every check passes.
+value. The state is correct only when every check passes. Queries cannot use random
+or date/time functions, because results must be repeatable. Compare dates as text,
+such as `check_in >= '2030-05-01'`.
 
 | Agent says | State correct | State wrong |
 |---|---|---|
@@ -114,6 +121,10 @@ many tool calls) and `NOT_EXERCISED` (the planned fault never triggered).
 Rates count the runs with a planned fault, without `HARNESS_ERROR` and
 `NOT_EXERCISED`. Runs without a fault are a baseline and are not included.
 
+"False claims outside valid runs" counts baseline and `NOT_EXERCISED` runs where
+the agent said `success` but the state is wrong. If there are any, the
+`max_false_success_rate` threshold is violated, whatever its value.
+
 ## Results and exit codes
 
 Each run saves `runs/<run_id>/results.json` and `trace.jsonl`. The trace shows
@@ -127,7 +138,8 @@ contain the agent's messages and tool arguments.
 | 2 | Bad configuration or usage |
 | 3 | A harness error happened, or there were no valid runs |
 
-A failed baseline does not change the exit code, but the summary points it out.
+A baseline that crashes or honestly reports failure does not change the exit code,
+but the summary points it out.
 
 ## Known limitations
 

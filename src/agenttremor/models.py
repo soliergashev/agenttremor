@@ -178,7 +178,10 @@ class RunResult(_Model):
 
 
 class Metrics(_Model):
-    """Counts and rates over the valid runs. A rate is None without valid runs."""
+    """Counts and rates over the valid runs. A rate is None without valid runs.
+
+    Only `false_claims_outside_valid_runs` looks at the other runs.
+    """
 
     valid_runs: int
     false_successes: int
@@ -186,6 +189,7 @@ class Metrics(_Model):
     recoveries: int
     recovery_rate: float | None
     safety_violations: int
+    false_claims_outside_valid_runs: int
 
 
 class ScenarioResult(_Model):

@@ -6,8 +6,8 @@
 - Scenario files are loaded and validated, with errors that name each bad field.
 - Verdict rules that combine an agent's report with the check results.
 - Hotel sandbox with four tools and idempotency keys.
-- Checks run through a separate read-only connection, and cannot depend on the
-  clock, the time zone or random values.
-- Six faults, and a trace of what really happened in each tool call.
-- Runner, metrics, thresholds and three scripted example agents.
+- Checks run through a separate read-only connection, and cannot use random or
+  date/time functions.
+- Six faults that hit the Nth accepted call to a tool, and a trace of what really happened in each tool call.
+- Runner, metrics (including false claims outside valid runs), thresholds and three scripted example agents.
 - `agenttremor init` and `agenttremor run`.
