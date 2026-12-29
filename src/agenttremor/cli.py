@@ -1,8 +1,6 @@
 """Command line entry point."""
 
 import importlib
-import json
-import secrets
 import sys
 from datetime import UTC, datetime
 from importlib.resources import files
@@ -12,11 +10,11 @@ from typing import Annotated
 import typer
 
 from agenttremor import __version__
-from agenttremor.models import ScenarioResult
+from agenttremor.report.html import render_report
 from agenttremor.report.terminal import format_summary
 from agenttremor.runner import Agent, run_scenario
 from agenttremor.scenario import ScenarioError, load_scenario
-from agenttremor.trace import write_events
+from agenttremor.storage import StorageError, load_run, save_run
 
 BAD_USAGE = 2
 HARNESS_FAILED = 3
@@ -91,15 +89,43 @@ def run(
         started = datetime.now(UTC)
         result = run_scenario(loaded, function)
         typer.echo(format_summary(result))
-        folder = _save(result, agent, started)
+        folder = save_run(result, agent, started, Path("runs"))
     except Exception as error:
-        # Without this, Python would exit with 1: "a threshold was violated".
-        message = f"{type(error).__name__}: {error}"
-        typer.echo(f"Error: AgentTremor failed with {message}", err=True)
-        raise typer.Exit(HARNESS_FAILED) from error
+        raise _harness_failure(error) from error
     typer.echo("")
     typer.echo(f"Results saved in {folder.as_posix()}")
+    typer.echo(f"To see every step: agenttremor report {folder.as_posix()}")
     raise typer.Exit(result.exit_code)
+
+
+@app.command()
+def report(
+    folder: Annotated[
+        Path, typer.Argument(help="A folder with saved results, runs/<run_id>.")
+    ],
+) -> None:
+    """Create a web page, report.html, from saved results.
+
+    It only reads the saved files, and replaces an earlier report.html.
+    """
+    try:
+        loaded = load_run(folder)
+    except StorageError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(BAD_USAGE) from error
+    target = folder / "report.html"
+    try:
+        target.write_text(render_report(loaded), encoding="utf-8")
+    except Exception as error:
+        raise _harness_failure(error) from error
+    typer.echo(f"Report saved as {target.as_posix()}")
+
+
+def _harness_failure(error: Exception) -> typer.Exit:
+    """Explain a crash. Python would exit with 1: "a threshold was violated"."""
+    message = f"{type(error).__name__}: {error}"
+    typer.echo(f"Error: AgentTremor failed with {message}", err=True)
+    return typer.Exit(HARNESS_FAILED)
 
 
 class _AgentLoadError(Exception):
@@ -132,21 +158,3 @@ def _load_agent(reference: str) -> Agent:
         raise _AgentLoadError(f'"{reference}" is not a function')
     agent: Agent = function
     return agent
-
-
-def _save(result: ScenarioResult, agent: str, started: datetime) -> Path:
-    run_id = f"{started:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}"
-    folder = Path("runs") / run_id
-    folder.mkdir(parents=True)
-    summary = {
-        "format_version": 1,
-        "agenttremor_version": __version__,
-        "run_id": run_id,
-        "started_at": started.isoformat(),
-        "agent": agent,
-        **result.model_dump(mode="json"),
-    }
-    text = json.dumps(summary, indent=2) + "\n"
-    (folder / "results.json").write_text(text, encoding="utf-8")
-    write_events(folder / "trace.jsonl", result.trace_events)
-    return folder

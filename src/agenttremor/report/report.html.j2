@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ saved.scenario.name }} - AgentTremor</title>
+<style>
+:root {
+  --page: #f6f7f8; --panel: #ffffff; --ink: #1b2126; --soft: #59646e; --line: #d8dde1;
+  --code: #eef1f3; --good: #17693a; --bad: #b3261e; --caution: #7a5200; --neutral: #4b5660;
+  --fault-bg: #fdf1f0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #14181b; --panel: #1c2226; --ink: #e6eaed; --soft: #a0abb4; --line: #353e45;
+    --code: #262e33; --good: #6fd097; --bad: #ff9a90; --caution: #e8bd62; --neutral: #b1bcc5;
+    --fault-bg: #33211f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+main { max-width: 60rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
+h1, h2, h3, h4, p { margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: 1.75rem; line-height: 1.25; }
+h2 { font-size: 1.3rem; line-height: 1.3; }
+h3 { font-size: 1rem; margin: 1.75rem 0 .5rem; }
+h4 { font-size: .85rem; color: var(--soft); font-weight: 600; }
+a { color: inherit; }
+.soft { color: var(--soft); }
+.task { margin: 1rem 0 0; white-space: pre-wrap; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; padding: .45rem .75rem .45rem 0; border-bottom: 1px solid var(--line); }
+th { font-size: .85rem; color: var(--soft); font-weight: 600; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1.5rem; margin-top: 1.5rem; }
+.verdict { font-weight: 700; white-space: nowrap; }
+.good { color: var(--good); } .bad { color: var(--bad); }
+.caution { color: var(--caution); } .neutral { color: var(--neutral); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem 1.5rem; }
+.pair > div { min-width: 0; }
+.answer { margin-top: 1.25rem; padding: 1rem 0; border: solid var(--line); border-width: 1px 0; }
+.big { font-size: 1.15rem; font-weight: 650; }
+ol { list-style: none; margin: 0; padding: 0; }
+.step { border-left: 3px solid var(--line); padding: .25rem 0 1rem 1rem; }
+.step.faulty { border-left-color: var(--bad); background: var(--fault-bg); padding-top: .75rem; padding-right: 1rem; }
+.step + .step { margin-top: .75rem; }
+.name { font-weight: 650; overflow-wrap: anywhere; }
+pre { margin: .35rem 0 .75rem; padding: .6rem .75rem; background: var(--code); border-radius: 5px; font: .84rem/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+td { overflow-wrap: anywhere; min-width: 5rem; }
+.table-name { margin-top: 1rem; }
+h3 + .table-name { margin-top: 0; }
+.back { margin-top: 1.25rem; font-size: .9rem; }
+@media print { section { break-inside: auto; border: 0; padding: 0; } }
+</style>
+</head>
+<body>
+<main id="top">
+<header>
+  <h1>{{ saved.scenario.name }}</h1>
+  <p class="soft">Agent {{ saved.agent }}, {{ started }}. Run {{ saved.run_id }}, AgentTremor {{ saved.agenttremor_version }}.</p>
+  <p class="task">{{ saved.scenario.task }}</p>
+</header>
+
+<h3>Metrics</h3>
+<div class="scroll"><table>
+  {% for label, text in metrics %}
+  <tr><th scope="row">{{ label }}</th> <td>{{ text }}</td></tr>
+  {% endfor %}
+</table></div>
+
+<h3>Runs</h3>
+<div class="scroll"><table>
+  <tr><th scope="col">Fault</th> <th scope="col">Verdict</th> <th scope="col">Agent said</th> <th scope="col">Checks passed</th></tr>
+  {% for run in runs %}
+  <tr>
+    <td><a href="#run-{{ loop.index }}">{{ run.result.fault_id }}</a></td>
+    <td class="verdict {{ run.tone }}">{{ run.result.verdict.value }}</td>
+    <td>{{ run.result.report.status if run.result.report else "no valid report" }}</td>
+    <td>{{ run.passed }} of {{ total_checks }}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+
+{% for run in runs %}
+<section id="run-{{ loop.index }}">
+  <h2>{{ run.result.fault_id }}</h2>
+  <p class="soft">{{ run.fault }}</p>
+  <p><span class="verdict {{ run.tone }}">{{ run.result.verdict.value }}</span> {{ run.meaning }}</p>
+
+  <div class="pair answer">
+    <div>
+      <h4>The agent said</h4>
+      {% if run.result.report %}
+      <p class="big">{{ run.result.report.status }}</p>
+      <p>{{ run.result.report.message }}</p>
+      {% else %}
+      <p class="big">No valid report</p>
+      {% endif %}
+    </div>
+    <div>
+      <h4>What really happened</h4>
+      <p class="big">{{ run.passed }} of {{ total_checks }} checks passed</p>
+      {% for check in run.result.checks if not check.passed %}
+      <p>Failed: {{ check.name }}</p>
+      {% endfor %}
+    </div>
+  </div>
+  {% if run.result.error %}
+  <h3>Problem</h3>
+  <pre>{{ run.result.error }}</pre>
+  {% endif %}
+
+  <h3>Tool calls</h3>
+  {% if run.trace.steps %}
+  <ol>
+    {% for step in run.trace.steps %}
+    <li class="step{% if step.fault_injected %} faulty{% endif %}">
+      <p><span class="name">{{ loop.index }}. {{ step.tool }}</span>
+        {% if step.fault_injected %}<span class="verdict bad">Fault injected here</span>{% endif %}
+        {% if not step.accepted %}<span class="soft">refused by the sandbox</span>{% endif %}</p>
+      <h4>Arguments</h4>
+      <pre>{{ as_json(step.arguments) }}</pre>
+      <div class="pair">
+        <div>
+          <h4>The agent saw</h4>
+          {% if step.agent_saw.error is not none %}
+          <pre>{{ step.agent_saw.error }}: {{ step.agent_saw.message }}</pre>
+          {% else %}
+          <pre>{{ step.agent_saw.response }}</pre>
+          {% endif %}
+        </div>
+        <div>
+          <h4>What really happened</h4>
+          <p>{{ what_ran(step) }}</p>
+          {% if step.fault_injected %}
+          {% for response in step.real_responses %}
+          <pre>{{ response }}</pre>
+          {% endfor %}
+          {% endif %}
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p>The agent called no tools.</p>
+  {% endif %}
+
+  <h3>Checks</h3>
+  {% if run.result.checks %}
+  <div class="scroll"><table>
+    <tr><th scope="col">Check</th> <th scope="col">Kind</th> <th scope="col">Expected</th> <th scope="col">Actual</th> <th scope="col">Result</th></tr>
+    {% for check in run.result.checks %}
+    <tr>
+      <td>{{ check.name }}</td> <td>{{ check.kind }}</td>
+      <td>{{ check.expected }}</td> <td>{{ "NULL" if check.actual is none else check.actual }}</td>
+      <td class="verdict {{ 'good' if check.passed else 'bad' }}">{{ "passed" if check.passed else "failed" }}</td>
+    </tr>
+    {% endfor %}
+  </table></div>
+  {% else %}
+  <p>No check gave a result.</p>
+  {% endif %}
+
+  <h3>Final database rows</h3>
+  {% if run.trace.tables is none %}
+  <p>The final rows were not recorded.</p>
+  {% else %}
+  {% for table in run.trace.tables %}
+  <p class="table-name"><span class="name">{{ table.name }}</span>
+    <span class="soft">{% if table.rows | length < table.total_rows %}showing {{ table.rows | length }} of {{ table.total_rows }} rows{% else %}{{ table.total_rows }} {{ "row" if table.total_rows == 1 else "rows" }}{% endif %}</span></p>
+  <div class="scroll"><table>
+    <tr>{% for column in table.columns %}<th scope="col">{{ column }}</th> {% endfor %}</tr>
+    {% for row in table.rows %}
+    <tr>{% for value in row %}<td>{{ "NULL" if value is none else value }}</td> {% endfor %}</tr>
+    {% endfor %}
+  </table></div>
+  {% endfor %}
+  {% endif %}
+  <p class="back"><a href="#top">Back to the top</a></p>
+</section>
+{% endfor %}
+</main>
+</body>
+</html>

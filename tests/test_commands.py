@@ -211,3 +211,49 @@ def test_readme_shows_the_real_output(project: Path) -> None:
     result = command(project, "run", SCENARIO, "--agent", AGENT)
     summary = result.stdout.split("Results saved")[0].strip()
     assert summary in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+def test_report_writes_and_replaces_one_file(project: Path) -> None:
+    result = command(project, "run", SCENARIO, "--agent", AGENT)
+    [folder] = (project / "runs").iterdir()
+    assert f"agenttremor report runs/{folder.name}" in result.stdout
+
+    # The report needs only the saved files.
+    (project / "my_module.py").write_text("raise SystemExit('the agent ran again')")
+    (project / SCENARIO).unlink()
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    first = command(project, "report", f"runs/{folder.name}")
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert f"runs/{folder.name}/report.html" in first.stdout
+    page = (folder / "report.html").read_bytes()
+    (folder / "report.html").write_text("old")
+    assert command(project, "report", f"runs/{folder.name}").returncode == 0
+    after = {path.name: path.read_bytes() for path in folder.iterdir()}
+    assert after == {**before, "report.html": page}
+
+
+def test_report_exit_code_2(project: Path) -> None:
+    missing = command(project, "report", "runs/absent")
+    assert missing.returncode == 2
+    assert "cannot read" in missing.stderr
+
+    command(project, "run", SCENARIO, "--agent", AGENT)
+    [folder] = (project / "runs").iterdir()
+    results = folder / "results.json"
+    results.write_text(results.read_text().replace('"format_version": 2', '"old": 1'))
+    old = command(project, "report", f"runs/{folder.name}")
+    assert old.returncode == 2
+    assert "run the scenario again" in old.stderr
+    assert not (folder / "report.html").exists()
+
+
+def test_report_exit_code_3(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*_: object) -> None:
+        raise RuntimeError("a bug")
+
+    command(project, "run", SCENARIO, "--agent", AGENT)
+    [folder] = (project / "runs").iterdir()
+    monkeypatch.setattr("agenttremor.cli.render_report", crash)
+    result = CliRunner().invoke(app, ["report", str(folder)])
+    assert result.exit_code == 3
+    assert "RuntimeError: a bug" in result.output

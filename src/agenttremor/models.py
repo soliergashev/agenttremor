@@ -164,6 +164,15 @@ class CheckResult(_Model):
     actual: int | float | str | None
 
 
+class TableRows(_Model):
+    """The final content of one database table. `rows` may be cut."""
+
+    name: str
+    columns: list[str]
+    rows: list[list[int | float | str | None]]
+    total_rows: int
+
+
 class RunResult(_Model):
     """One run of the agent against one planned fault."""
 

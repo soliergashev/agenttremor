@@ -1,11 +1,12 @@
 """Validate check queries, and run them on a finished sandbox, read-only."""
 
+import math
 import sqlite3
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
 
-from agenttremor.models import Check, CheckResult
+from agenttremor.models import Check, CheckResult, TableRows
 
 _READ_ACTIONS = frozenset(
     {
@@ -38,6 +39,9 @@ _TIME_FUNCTIONS = frozenset(
 # same on every computer.
 _STEPS_PER_TICK = 100_000
 _MAX_TICKS = 300
+
+# How many final rows of each table to record.
+_MAX_ROWS = 100
 
 
 def query_problem(query: str, schema: str) -> str | None:
@@ -95,6 +99,44 @@ def run_checks(
             )
         )
     return results, problems
+
+
+def read_final_rows(database: Path) -> list[TableRows]:
+    """Read every table for the record. The same data always gives the same rows."""
+    with closing(open_read_only(database)) as connection:
+        names = connection.execute(
+            "SELECT name FROM sqlite_master"
+            " WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
+            " ORDER BY name"
+        ).fetchall()
+        return [_read_table(connection, name) for (name,) in names]
+
+
+def _read_table(connection: sqlite3.Connection, name: str) -> TableRows:
+    table = '"' + name.replace('"', '""') + '"'
+    (total,) = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
+    description = connection.execute(f"SELECT * FROM {table} LIMIT 0").description
+    # Sort by every column, so the order never depends on how SQLite stores rows.
+    order = ", ".join(str(number + 1) for number in range(len(description)))
+    rows = connection.execute(
+        f"SELECT * FROM {table} ORDER BY {order} LIMIT {_MAX_ROWS}"
+    )
+    return TableRows(
+        name=name,
+        columns=[column[0] for column in description],
+        rows=[[_json_value(value) for value in row] for row in rows],
+        total_rows=total,
+    )
+
+
+def _json_value(
+    value: int | float | str | bytes | None,
+) -> int | float | str | None:
+    if isinstance(value, bytes):
+        return f"<{len(value)} bytes>"
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    return value
 
 
 class _UnusableQuery(Exception):

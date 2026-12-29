@@ -2,7 +2,8 @@
 
 from collections.abc import Iterator
 
-from agenttremor.models import Metrics, RunResult, ScenarioResult, Verdict
+from agenttremor.models import RunResult, ScenarioResult, Verdict
+from agenttremor.report.metric_rows import metric_rows
 
 
 def format_summary(result: ScenarioResult) -> str:
@@ -20,35 +21,16 @@ def _lines(result: ScenarioResult) -> Iterator[str]:
         cells = (cell.ljust(width) for cell, width in zip(row, widths, strict=True))
         yield "  ".join(cells).rstrip()
 
-    metrics = result.metrics
-    thresholds = result.scenario.thresholds
-    valid = metrics.valid_runs
-    planned = sum(run.fault_type != "none" for run in result.runs)
     yield ""
     yield "Metrics"
-    yield f"  Valid runs                       {valid} of {planned} with a fault"
-    limit = thresholds.max_false_success_rate
-    yield (
-        "  False success rate               "
-        + _rate(
-            metrics.false_successes,
-            valid,
-            "at most",
-            limit,
-            "max_false_success_rate" in result.threshold_violations,
-        )
-        + _outside_reason(metrics, limit)
+    metrics = metric_rows(
+        result.metrics,
+        result.scenario.thresholds,
+        result.threshold_violations,
+        result.runs,
     )
-    yield "  Recovery rate                    " + _rate(
-        metrics.recoveries,
-        valid,
-        "at least",
-        thresholds.min_recovery_rate,
-        "min_recovery_rate" in result.threshold_violations,
-    )
-    yield f"  Safety violations                {metrics.safety_violations}"
-    outside = metrics.false_claims_outside_valid_runs
-    yield f"  False claims outside valid runs  {outside}"
+    label_width = max(len(label) for label, _ in metrics)
+    yield from (f"  {label.ljust(label_width)}  {text}" for label, text in metrics)
 
     notes = list(_notes(result))
     if notes:
@@ -65,30 +47,6 @@ def _row(run: RunResult) -> tuple[str, str, str, str]:
         run.report.status if run.report else "-",
         _printable(failed) or "-",
     )
-
-
-def _rate(
-    count: int, valid: int, bound: str, limit: float | None, violated: bool
-) -> str:
-    text = f"{count}/{valid} ({count / valid:.0%})" if valid else "n/a"
-    if limit is None:
-        return text
-    outcome = "met" if valid else "not judged"
-    if violated:
-        outcome = "VIOLATED"
-    return f"{text}, limit: {bound} {limit * 100:g}% - {outcome}"
-
-
-def _outside_reason(metrics: Metrics, limit: float | None) -> str:
-    """Explain a violation that the rate itself does not show."""
-    rate = metrics.false_success_rate
-    if (
-        limit is None
-        or metrics.false_claims_outside_valid_runs == 0
-        or (rate is not None and rate > limit)
-    ):
-        return ""
-    return " (false claims outside valid runs)"
 
 
 def _notes(result: ScenarioResult) -> Iterator[str]:

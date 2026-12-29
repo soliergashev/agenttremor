@@ -236,6 +236,7 @@ def test_trace_tells_the_whole_story() -> None:
         "agent_finished",
         "check",
         "check",
+        "final_state",
         "verdict",
     ]
     assert events[0]["fault"]["type"] == "timeout"

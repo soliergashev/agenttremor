@@ -24,10 +24,12 @@ pip install git+https://github.com/soliergashev/agenttremor
 
 agenttremor init
 agenttremor run hotel_booking.yaml --agent my_module:my_agent
+agenttremor report runs/*    # with several saved runs, name one folder
 ```
 
 `init` creates a scenario, `hotel_booking.yaml`, and a small scripted agent,
-`my_module.py`. No API key is needed. This is the real output:
+`my_module.py`. No API key is needed. This is the real output of
+`run`:
 
 ```text
 Scenario: hotel-booking
@@ -128,8 +130,16 @@ the agent said `success` but the state is wrong. If there are any, the
 ## Results and exit codes
 
 Each run saves `runs/<run_id>/results.json` and `trace.jsonl`. The trace shows
-what really happened in every tool call next to what the agent saw. Both files
-contain the agent's messages and tool arguments.
+what really happened in every tool call next to what the agent saw, and the final
+rows of every table (at most 100 per table).
+
+`agenttremor report runs/<run_id>` turns these files into one web page,
+`report.html`, in the same folder. It works offline and contains no scripts. It
+only reads the saved files: it never runs the agent or judges a run again. Running
+it again replaces the page.
+
+All three files contain the agent's messages, tool arguments and database rows, so
+check them before you share them.
 
 | Code | Meaning |
 |---|---|
@@ -163,6 +173,7 @@ uv run ruff check .           # lint
 uv run ruff format .          # format
 uv run mypy src               # types
 uv run agenttremor --help     # CLI
+bash scripts/check_package.sh # build, install and try the package
 ```
 
 ## License

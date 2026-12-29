@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from pydantic import ValidationError
 
-from agenttremor.checks import run_checks
+from agenttremor.checks import read_final_rows, run_checks
 from agenttremor.faults import FaultLayer, Toolbox
 from agenttremor.metrics import compute_metrics, exit_code, threshold_violations
 from agenttremor.models import (
@@ -118,6 +118,14 @@ def _collect(
         outcome.checks, problems = run_checks(database, scenario.checks)
         for check in outcome.checks:
             trace.record("check", **check.model_dump())
+        # Only for the record, and after the checks, so it cannot change a result.
+        try:
+            tables = read_final_rows(database)
+        except Exception as error:
+            problems.append(f"cannot read the final rows: {_describe(error)}")
+        else:
+            tables_data = [table.model_dump() for table in tables]
+            trace.record("final_state", tables=tables_data)
         if layer.failure is not None:
             problems.insert(0, f"a sandbox tool failed: {_describe(layer.failure)}")
         if problems:
@@ -146,5 +154,6 @@ def _ask(
 
 
 def _describe(error: BaseException) -> str:
-    text = str(error)
+    # Python text can hold characters that a UTF-8 file cannot.
+    text = str(error).encode(errors="replace").decode()
     return f"{type(error).__name__}: {text}" if text else type(error).__name__
