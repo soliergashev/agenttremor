@@ -3,6 +3,7 @@
 from collections import Counter
 from collections.abc import Sequence
 
+from agenttremor.compare import Comparison
 from agenttremor.models import (
     Interval,
     Metrics,
@@ -97,6 +98,18 @@ def metric_rows(
             ),
         ),
     ]
+
+
+def comparison_outcome(comparison: Comparison) -> str:
+    return {
+        0: "No regression found",
+        1: "REGRESSION: the agent got worse",
+        3: "Cannot judge",
+    }[comparison.exit_code]
+
+
+def difference_text(interval: Interval | None) -> str:
+    return f"{interval[0]:+.0%} to {interval[1]:+.0%}" if interval else "n/a"
 
 
 def fault_rate(count: int, total: int, interval: Interval | None) -> str:

@@ -1,6 +1,6 @@
 """Statistics about repeated runs."""
 
-from math import sqrt
+from math import hypot, sqrt
 from statistics import NormalDist
 
 _Z = NormalDist().inv_cdf(0.975)  # two-sided 95%
@@ -21,3 +21,20 @@ def wilson_interval(count: int, total: int) -> tuple[float, float]:
     low = 0.0 if count == 0 else (center - margin) / (1 + square)
     high = 1.0 if count == total else (center + margin) / (1 + square)
     return low, high
+
+
+def difference_interval(
+    count: int, total: int, other_count: int, other_total: int
+) -> tuple[float, float]:
+    """Return the 95% interval of `count / total - other_count / other_total`.
+
+    It combines two Wilson intervals (method 10 in Newcombe, 1998).
+    """
+    rate, other = count / total, other_count / other_total
+    low, high = wilson_interval(count, total)
+    other_low, other_high = wilson_interval(other_count, other_total)
+    difference = rate - other
+    return (
+        difference - hypot(rate - low, other_high - other),
+        difference + hypot(high - rate, other - other_low),
+    )

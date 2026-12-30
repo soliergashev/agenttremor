@@ -19,3 +19,7 @@
   `max_false_success_rate`. Before, any such claim violated it.
 - Ctrl+C keeps the finished runs and marks the results as incomplete.
 - Saved results use format 3, so older results must be run again.
+- `agenttremor compare` finds regressions between two results, and `agenttremor
+  baseline` exports a baseline without agent messages.
+- `agenttremor run --output` chooses where results are saved.
+- A GitHub Action that checks an agent in pull requests.

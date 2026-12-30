@@ -2,7 +2,7 @@
 
 import pytest
 
-from agenttremor.stats import wilson_interval
+from agenttremor.stats import difference_interval, wilson_interval
 
 
 @pytest.mark.parametrize(
@@ -42,3 +42,29 @@ def test_interval_contains_the_rate_and_mirrors() -> None:
 def test_impossible_counts_are_refused(count: int, total: int) -> None:
     with pytest.raises(ValueError):
         wilson_interval(count, total)
+
+
+@pytest.mark.parametrize(
+    ("counts", "low", "high"),
+    [
+        # Newcombe (1998), Interval estimation for the difference between
+        # independent proportions, Statistics in Medicine 17, 873-890, Table II,
+        # method 10.
+        ((56, 70, 48, 80), 0.0524, 0.3339),
+        ((9, 10, 3, 10), 0.1705, 0.8090),
+        ((6, 7, 2, 7), 0.0582, 0.8062),
+        ((5, 56, 0, 29), -0.0381, 0.1926),
+        ((0, 10, 0, 20), -0.1611, 0.2775),
+        ((0, 10, 0, 10), -0.2775, 0.2775),
+        ((10, 10, 0, 20), 0.6791, 1.0),
+        ((10, 10, 0, 10), 0.6075, 1.0),
+    ],
+)
+def test_published_values_for_differences(
+    counts: tuple[int, int, int, int], low: float, high: float
+) -> None:
+    interval = difference_interval(*counts)
+    assert (round(interval[0], 4), round(interval[1], 4)) == (low, high)
+    a, m, b, n = counts
+    swapped = difference_interval(b, n, a, m)
+    assert swapped == pytest.approx((-interval[1], -interval[0]))
