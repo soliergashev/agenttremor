@@ -1,0 +1,43 @@
+name: AgentTremor
+description: Break an AI agent's tools on purpose, and fail if the agent got worse.
+inputs:
+  scenario:
+    description: The scenario file.
+    required: true
+  agent:
+    description: The agent to test, written as module:function.
+    required: true
+  trials:
+    description: How often to run every fault.
+    default: "1"
+  baseline:
+    description: >-
+      A baseline from `agenttremor baseline`. In a pull request it is always read
+      from the base branch. Without it, only the thresholds count.
+    default: ""
+  working-directory:
+    description: The folder to work in. All paths start here.
+    default: "."
+outputs:
+  results:
+    description: The folder with results.json and trace.jsonl. Both hold agent messages.
+    value: ${{ steps.check.outputs.results }}
+runs:
+  using: composite
+  steps:
+    # This checkout, so the Action and the tool always have the same version.
+    - name: Install AgentTremor
+      shell: bash
+      run: python -m pip install --quiet "$GITHUB_ACTION_PATH"
+    - name: Check the agent
+      id: check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      # Inputs go through the environment, so they never become shell code.
+      env:
+        AGENTTREMOR_SCENARIO: ${{ inputs.scenario }}
+        AGENTTREMOR_AGENT: ${{ inputs.agent }}
+        AGENTTREMOR_TRIALS: ${{ inputs.trials }}
+        AGENTTREMOR_BASELINE: ${{ inputs.baseline }}
+        AGENTTREMOR_BASE_REF: ${{ github.base_ref || github.event.merge_group.base_ref }}
+      run: python "$GITHUB_ACTION_PATH/scripts/action.py"

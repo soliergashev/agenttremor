@@ -10,11 +10,20 @@ from typing import Annotated
 import typer
 
 from agenttremor import __version__
+from agenttremor.compare import CompareError, compare_results, why_unusable
 from agenttremor.report.html import render_report
-from agenttremor.report.terminal import format_summary
+from agenttremor.report.markdown import render_comparison
+from agenttremor.report.terminal import format_comparison, format_summary
 from agenttremor.runner import Agent, run_scenario
 from agenttremor.scenario import ScenarioError, load_scenario
-from agenttremor.storage import StorageError, load_run, save_run
+from agenttremor.storage import (
+    RESULTS_FILE,
+    StorageError,
+    load_results,
+    load_run,
+    save_baseline,
+    save_run,
+)
 
 BAD_USAGE = 2
 HARNESS_FAILED = 3
@@ -77,6 +86,9 @@ def run(
     trials: Annotated[
         int, typer.Option(min=1, help="How often to run every fault.")
     ] = 1,
+    output: Annotated[
+        Path, typer.Option(help="Where to create the folder with the results.")
+    ] = Path("runs"),
 ) -> None:
     """Run an agent against every fault in a scenario.
 
@@ -107,7 +119,7 @@ def run(
         raise _stopped(NOTHING_SAVED)
     try:
         typer.echo(format_summary(result))
-        folder = save_run(result, agent, started, Path("runs"))
+        folder = save_run(result, agent, started, output)
     except KeyboardInterrupt as error:
         raise _stopped("Stopped, so the results were not saved completely") from error
     except Exception as error:
@@ -139,6 +151,69 @@ def report(
     except Exception as error:
         raise _harness_failure(error) from error
     typer.echo(f"Report saved as {target.as_posix()}")
+
+
+@app.command()
+def baseline(
+    folder: Annotated[
+        Path, typer.Argument(help="A folder with saved results, runs/<run_id>.")
+    ],
+    output: Annotated[
+        Path, typer.Option(help="The file to write. An existing one is replaced.")
+    ] = Path("baseline.json"),
+) -> None:
+    """Export results as a baseline that is safe to commit.
+
+    It holds the scenario and the counts, but no agent messages, error texts or
+    database values.
+    """
+    try:
+        saved = load_results(folder / RESULTS_FILE)
+    except StorageError as error:
+        raise _bad_usage(str(error)) from error
+    problems = why_unusable(saved, "cannot be a baseline")
+    if problems:
+        typer.echo(f"Error: {folder.as_posix()} {problems[0]}", err=True)
+        raise typer.Exit(HARNESS_FAILED)
+    try:
+        save_baseline(saved, output)
+    except OSError as error:
+        raise _bad_usage(f"cannot write {output}: {error.strerror}") from error
+    typer.echo(f"Baseline saved as {output.as_posix()}")
+
+
+@app.command()
+def compare(
+    base: Annotated[
+        Path, typer.Argument(help="The old results.json, or an exported baseline.")
+    ],
+    new: Annotated[Path, typer.Argument(help="The new results.json.")],
+    summary: Annotated[
+        Path | None, typer.Option(help="Also append a Markdown summary to this file.")
+    ] = None,
+) -> None:
+    """Check whether the agent got worse.
+
+    Exit codes: 0 no regression, 1 a regression, 2 the results must not be
+    compared, 3 the results cannot be judged.
+    """
+    try:
+        comparison = compare_results(load_results(base), load_results(new))
+    except (StorageError, CompareError) as error:
+        raise _bad_usage(str(error)) from error
+    typer.echo(format_comparison(comparison))
+    if summary is not None:
+        try:
+            with summary.open("a", encoding="utf-8") as file:
+                file.write(render_comparison(comparison))
+        except OSError as error:
+            raise _bad_usage(f"cannot write {summary}: {error.strerror}") from error
+    raise typer.Exit(comparison.exit_code)
+
+
+def _bad_usage(message: str) -> typer.Exit:
+    typer.echo(f"Error: {message}", err=True)
+    return typer.Exit(BAD_USAGE)
 
 
 def _harness_failure(error: Exception) -> typer.Exit:

@@ -2,19 +2,59 @@
 
 from collections.abc import Iterator, Sequence
 
+from agenttremor.compare import Comparison
 from agenttremor.models import RunResult, ScenarioResult, Verdict
 from agenttremor.report.metric_rows import (
+    comparison_outcome,
+    difference_text,
     fault_rate,
     metric_rows,
     notices,
     trials_run,
     verdict_counts,
 )
+from agenttremor.storage import Baseline
 
 
 def format_summary(result: ScenarioResult) -> str:
     """Describe the runs, then the metrics and anything that needs attention."""
     return "\n".join(_lines(result))
+
+
+def format_comparison(comparison: Comparison) -> str:
+    """Describe the outcome, then every compared rate."""
+    several = comparison.old.trials > 1
+    rows = [("Fault", "Rate", "Baseline", "New", "Difference (95%)", "Result")]
+    for item in comparison.changes:
+        rows.append(
+            (
+                "(all)" if item.fault_id is None else _printable(item.fault_id),
+                item.rate,
+                fault_rate(item.old.count, item.old.total, None),
+                fault_rate(item.new.count, item.new.total, None),
+                difference_text(item.difference),
+                item.change.value,
+            )
+        )
+    lines = [
+        comparison_outcome(comparison),
+        *(f"  {_printable(problem)}" for problem in comparison.problems),
+        "",
+        _identity("Baseline", comparison.old),
+        _identity("New     ", comparison.new),
+        "",
+        *_table(rows if several else [(*row[:4], row[5]) for row in rows]),
+    ]
+    return "\n".join(lines)
+
+
+def _identity(label: str, result: Baseline) -> str:
+    trials = f"{result.trials} trial" + ("s" if result.trials > 1 else "")
+    return (
+        f"{label}  {_printable(result.run_id)}, "
+        f"{result.started_at:%Y-%m-%d %H:%M} UTC, "
+        f"{_printable(result.agent)}, {trials}"
+    )
 
 
 def _lines(result: ScenarioResult) -> Iterator[str]:

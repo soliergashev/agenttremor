@@ -5,7 +5,6 @@ escapes everything, and the page allows no scripts.
 """
 
 import json
-import unicodedata
 from collections.abc import Sequence
 from importlib.resources import files
 
@@ -27,6 +26,7 @@ from agenttremor.report.metric_rows import (
     trials_run,
     verdict_counts,
 )
+from agenttremor.report.text import show_invisible
 from agenttremor.storage import LoadedRun, SavedRun, ToolCallEvent
 
 _VERDICTS = {
@@ -176,14 +176,6 @@ def _as_json(value: object) -> str:
 
 
 def _show_invisible(value: object) -> object:
-    r"""Write characters that hide or reorder text as codes, such as \u202e."""
     if isinstance(value, Markup):  # built by the template from escaped parts
         return value
-    return "".join(
-        char
-        if char in "\n\t" or unicodedata.category(char) not in ("Cc", "Cf", "Cs")
-        else char.encode("ascii", "backslashreplace").decode()
-        if ord(char) > 127
-        else f"\\x{ord(char):02x}"
-        for char in str(value)
-    )
+    return show_invisible(str(value))

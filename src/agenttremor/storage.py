@@ -29,8 +29,8 @@ class StorageError(Exception):
     """A run folder is missing, damaged or in another format."""
 
 
-class SavedRun(BaseModel):
-    """The content of results.json."""
+class Baseline(BaseModel):
+    """What a comparison needs: counts, but no agent messages or error texts."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
@@ -42,11 +42,16 @@ class SavedRun(BaseModel):
     scenario: Scenario
     trials: TrialNumber
     complete: bool
-    runs: list[RunResult]
     metrics: Metrics
     fault_metrics: dict[str, Metrics]
     threshold_violations: list[str]
     exit_code: int
+
+
+class SavedRun(Baseline):
+    """The content of results.json."""
+
+    runs: list[RunResult]
 
 
 class _Event(BaseModel):
@@ -118,11 +123,29 @@ def save_run(result: ScenarioResult, agent: str, started: datetime, root: Path) 
     return folder
 
 
+def save_baseline(result: Baseline, path: Path) -> None:
+    """Write a result without its runs. An existing file is replaced."""
+    names = list(Baseline.model_fields)
+    baseline = Baseline(**{name: getattr(result, name) for name in names})
+    text = json.dumps(baseline.model_dump(mode="json"), indent=2) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def load_results(path: Path) -> Baseline:
+    """Read a results.json (a `SavedRun`) or an exported baseline."""
+    try:
+        return _parse_results(path)
+    except OSError as error:
+        raise StorageError(f"cannot read {path}: {error.strerror}") from error
+
+
 def load_run(folder: Path) -> LoadedRun:
     """Read a saved run as it is. Nothing is run or judged again."""
     results, trace = folder / RESULTS_FILE, folder / TRACE_FILE
     try:
         saved = _parse_results(results)
+        if not isinstance(saved, SavedRun):
+            raise StorageError(f"{results} is a baseline, which holds no runs")
         traces = _parse_trace(trace)
     except OSError as error:
         name = error.filename or folder
@@ -136,7 +159,7 @@ def load_run(folder: Path) -> LoadedRun:
     return LoadedRun(saved, traces)
 
 
-def _parse_results(path: Path) -> SavedRun:
+def _parse_results(path: Path) -> Baseline:
     content = path.read_bytes()
     try:
         data = json.loads(content)
@@ -148,8 +171,11 @@ def _parse_results(path: Path) -> SavedRun:
                 f"{path} uses format {version}, but this version of AgentTremor "
                 f"reads format {FORMAT_VERSION}. Please run the scenario again"
             )
-        saved = SavedRun.model_validate_json(content)
-        _require_planned_runs(saved)
+        model = SavedRun if "runs" in data else Baseline
+        saved = model.model_validate_json(content)
+        if isinstance(saved, SavedRun):
+            _require_planned_runs(saved)
+        _require_possible_metrics(saved)
     except (ValueError, RecursionError) as error:
         raise StorageError(f"{path} is damaged: {_first_line(error)}") from error
     return saved
@@ -167,8 +193,23 @@ def _require_planned_runs(saved: SavedRun) -> None:
     enough = len(saved.runs) == planned
     if not in_order or len(saved.runs) > planned or enough is not saved.complete:
         raise ValueError("the runs do not match the faults and trials")
+
+
+def _require_possible_metrics(saved: Baseline) -> None:
+    faults = [fault.id for fault in saved.scenario.faults]
     if list(saved.fault_metrics) != faults:
         raise ValueError("the metrics do not match the faults in the scenario")
+    limits = [(saved.metrics, len(faults) * saved.trials)]
+    limits += [(metrics, saved.trials) for metrics in saved.fault_metrics.values()]
+    for metrics, most in limits:
+        successes = metrics.false_successes + metrics.recoveries
+        outside = metrics.false_claims_outside_valid_runs
+        if (
+            min(metrics.false_successes, metrics.recoveries, outside) < 0
+            or not successes <= metrics.valid_runs <= most
+            or not outside <= metrics.outside_runs <= most
+        ):
+            raise ValueError("the metrics hold impossible counts")
 
 
 def _parse_trace(path: Path) -> dict[tuple[int, str], RunTrace]:

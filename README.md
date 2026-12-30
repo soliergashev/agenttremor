@@ -174,6 +174,121 @@ rates fit the result. Thresholds compare the rate itself, never the interval.
 Ctrl+C stops early. The unfinished run is dropped, all finished runs are saved, and
 the results are marked as incomplete, with exit code 3.
 
+## Regression check
+
+Did a change make the agent worse? Save a baseline once, and compare new results with
+it:
+
+```bash
+agenttremor run hotel_booking.yaml --agent my_module:my_agent --trials 50
+agenttremor baseline runs/<run_id>                       # writes baseline.json
+agenttremor compare baseline.json runs/<new_run_id>/results.json
+```
+
+**Do not commit a full `results.json`.** It holds the agent's messages, error texts and
+database values. `agenttremor baseline` leaves all of that out. It keeps the scenario,
+the agent's name and the counts.
+
+`compare` looks at false success and recovery for each fault, and at false claims
+outside valid runs overall:
+
+- **With 2 or more trials,** a rate is a regression if the 95% interval of the
+  difference (Newcombe 1998, method 10) is entirely on the worse side. Smaller changes
+  are shown as "worse, but could be chance" and do not fail.
+- **With one trial,** any worse rate is a regression. Use this only for agents that
+  always behave the same.
+
+| Code | Meaning |
+|---|---|
+| 0 | No regression |
+| 1 | Regression |
+| 2 | Refused: unreadable file, different scenario (thresholds included), different AgentTremor version or format, or one trial against several |
+| 3 | Cannot judge: incomplete results, a harness error, or a fault without valid runs |
+
+### How reliable is it?
+
+**Use 50 trials for important checks.** This is how often one rate is flagged when it
+really gets worse:
+
+| Real change | 20 trials | 50 trials |
+|---|---|---|
+| 0% to 5% | under 1% | 10% |
+| 0% to 10% | 4% | 57% |
+| 0% to 20% | 37% | 98% |
+| 0% to 30% | 76% | over 99% |
+| 5% to 20% | 21% | 62% |
+| 20% to 50% | 53% | 89% |
+
+The check can also raise a false alarm. This is how often an agent that did not change
+fails it, with 6 faults and one baseline as in the example. "Both rates" means false
+success and recovery for all 6 faults. "Whole check" adds false claims outside valid
+runs.
+
+| Unchanged agent | 20 trials, both rates | 20 trials, whole check | 50 trials, both rates | 50 trials, whole check |
+|---|---|---|---|---|
+| Fails 5% of the time | under 1% | under 1% | 6% | 7% |
+| Fails 10% of the time | 5% | 6% | 10% | 12% |
+| Fails 20% of the time | 13% | 15% | 14% | 16% |
+| Fails 50% of the time | 12% | 14% | 16% | 18% |
+| Worst case found | 26% | 28% | 26% | 28% |
+
+- In the first four rows every failure is a false success. The worst case is an agent
+  whose failures are partly false and partly honest, so that both rates vary.
+- More trials find more real changes, but do not lower the false alarm rate. With few
+  failures it even rises, because the method is very cautious with small counts.
+- After an unexpected failure, run the check again before you look for a cause.
+
+`uv run python scripts/compare_rates.py` calculates both tables exactly, without
+random numbers. It assumes that runs are independent.
+
+### In pull requests
+
+This repository is also a GitHub Action:
+
+```yaml
+name: Agent check
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+      # - run: pip install -r requirements.txt    # what your agent needs
+      - uses: soliergashev/agenttremor@<full commit hash>
+        with:
+          scenario: hotel_booking.yaml
+          agent: my_module:my_agent
+          trials: 50
+          baseline: baseline.json
+```
+
+There is no release yet, so **pin a full commit hash**. `@main` can change at any time.
+The Action installs AgentTremor from that same commit, so both versions always match.
+
+It fails if a threshold is violated, if there is a regression, or if it cannot judge.
+The summary is on the page of the workflow run.
+
+- **The baseline comes from the base branch,** never from the pull request. If the
+  file differs from the base branch, the summary says so. If only the pull request has
+  the file, the summary says that there was no comparison, and only the thresholds count.
+- **A missing baseline file fails the check** with code 2, because the path is probably
+  wrong. To use only the thresholds, leave `baseline` out.
+- **A pull request that changes the scenario or the AgentTremor version fails,** because
+  its results do not match the old baseline. Otherwise, changing the scenario would
+  switch the check off. Review such a pull request yourself, with its new baseline.
+- **Pull requests from forks get no secrets,** so an agent that needs an API key cannot
+  run there. Do not use `pull_request_target` to get around this: it would give your
+  secrets to code from strangers.
+- **It finds mistakes, not cheating.** A pull request can also change the agent, the
+  workflow file or the installed packages, so it still needs a review.
+- The output `results` is the folder with the full results. They hold agent messages, so
+  think before you upload them.
+
 ## Results and exit codes
 
 Each run saves `runs/<run_id>/results.json` and `trace.jsonl`. The trace shows
@@ -214,6 +329,10 @@ but the summary points it out.
   although the interval gets narrower.
 - Trials share one Python process. An agent that keeps data in memory can carry it
   from one trial to the next.
+- "No regression" does not prove that the agent is as good as before. Small changes are
+  easy to miss.
+- Development versions all have the number `0.1.0.dev0`, so `compare` cannot tell them
+  apart yet.
 - `retry_after` is only information. An agent that retries at once is not refused.
 - The hotel is the only sandbox so far.
 
@@ -226,7 +345,7 @@ uv sync                       # install dependencies
 uv run pytest                 # tests
 uv run ruff check .           # lint
 uv run ruff format .          # format
-uv run mypy src               # types
+uv run mypy src scripts       # types
 uv run agenttremor --help     # CLI
 bash scripts/check_package.sh # build, install and try the package
 ```
