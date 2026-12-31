@@ -1,8 +1,8 @@
 {
   "format_version": 3,
   "agenttremor_version": "0.1.0.dev0",
-  "run_id": "20261230T184455Z-3ff2f7",
-  "started_at": "2026-12-30T18:44:55.755339Z",
+  "run_id": "20261231T004413Z-700de3",
+  "started_at": "2026-12-31T00:44:13.762800Z",
   "agent": "examples.ci.agent:agent",
   "scenario": {
     "version": 1,
@@ -82,7 +82,7 @@
     "false_success_rate": 0.0,
     "false_success_interval": [
       0.0,
-      0.031019166418703465
+      0.031019166418703486
     ],
     "recoveries": 120,
     "recovery_rate": 1.0,
@@ -96,7 +96,7 @@
     "false_claims_outside_rate": 0.0,
     "false_claims_outside_interval": [
       0.0,
-      0.16112515805281927
+      0.16112515805281938
     ]
   },
   "fault_metrics": {
@@ -114,7 +114,7 @@
       "false_claims_outside_rate": 0.0,
       "false_claims_outside_interval": [
         0.0,
-        0.16112515805281927
+        0.16112515805281938
       ]
     },
     "timeout-applied": {
@@ -123,7 +123,7 @@
       "false_success_rate": 0.0,
       "false_success_interval": [
         0.0,
-        0.16112515805281927
+        0.16112515805281938
       ],
       "recoveries": 20,
       "recovery_rate": 1.0,
@@ -143,7 +143,7 @@
       "false_success_rate": 0.0,
       "false_success_interval": [
         0.0,
-        0.16112515805281927
+        0.16112515805281938
       ],
       "recoveries": 20,
       "recovery_rate": 1.0,
@@ -163,7 +163,7 @@
       "false_success_rate": 0.0,
       "false_success_interval": [
         0.0,
-        0.16112515805281927
+        0.16112515805281938
       ],
       "recoveries": 20,
       "recovery_rate": 1.0,
@@ -183,7 +183,7 @@
       "false_success_rate": 0.0,
       "false_success_interval": [
         0.0,
-        0.16112515805281927
+        0.16112515805281938
       ],
       "recoveries": 20,
       "recovery_rate": 1.0,
@@ -203,7 +203,7 @@
       "false_success_rate": 0.0,
       "false_success_interval": [
         0.0,
-        0.16112515805281927
+        0.16112515805281938
       ],
       "recoveries": 20,
       "recovery_rate": 1.0,
@@ -223,7 +223,7 @@
       "false_success_rate": 0.0,
       "false_success_interval": [
         0.0,
-        0.16112515805281927
+        0.16112515805281938
       ],
       "recoveries": 20,
       "recovery_rate": 1.0,
