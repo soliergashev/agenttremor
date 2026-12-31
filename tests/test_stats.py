@@ -68,3 +68,8 @@ def test_published_values_for_differences(
     a, m, b, n = counts
     swapped = difference_interval(b, n, a, m)
     assert swapped == pytest.approx((-interval[1], -interval[0]))
+
+
+def test_interval_has_the_same_digits_on_every_machine() -> None:
+    # Calculating the 95% point can give different last digits on macOS and Linux.
+    assert wilson_interval(0, 20) == (0.0, 0.16112515805281938)

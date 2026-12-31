@@ -1,9 +1,10 @@
 """Statistics about repeated runs."""
 
 from math import hypot, sqrt
-from statistics import NormalDist
 
-_Z = NormalDist().inv_cdf(0.975)  # two-sided 95%
+# Two-sided 95%. Written out, because calculating it can differ in the last digit
+# between machines.
+_Z = 1.959963984540054
 
 
 def wilson_interval(count: int, total: int) -> tuple[float, float]:
