@@ -16,7 +16,7 @@ runner = CliRunner()
 def test_version_option_prints_name_and_version() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert result.output == "agenttremor 0.1.0.dev0\n"
+    assert result.output == "agenttremor 0.2.0\n"
 
 
 def test_help_exits_zero_and_shows_name() -> None:

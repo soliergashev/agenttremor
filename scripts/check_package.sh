@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the package, install it in a clean environment, and use it like a new
 # user would. This finds files that are missing from the package.
+# Usage: check_package.sh [FOLDER]   (keeps the built files in a new FOLDER)
 set -euo pipefail
 
 repository=$(cd "$(dirname "$0")/.." && pwd)
@@ -13,20 +14,21 @@ fail() {
 }
 
 uv build --quiet --out-dir "$work/dist" "$repository"
+
+# Look at what was really built: no private planning files.
+files=$(tar -tzf "$work"/dist/*.tar.gz && python3 -m zipfile -l "$work"/dist/*.whl)
+if grep -E 'CLAUDE|PLAN' <<<"$files"; then
+    fail "the package contains private files"
+fi
+
 uv venv --quiet "$work/venv"
 uv pip install --quiet --python "$work/venv/bin/python" "$work"/dist/*.whl
 
 mkdir "$work/project"
-cd "$work/project"
-agenttremor="$work/venv/bin/agenttremor"
+(cd "$work/project" && bash "$repository/scripts/try_package.sh" "$work/venv/bin/agenttremor")
 
-"$agenttremor" init
-
-# The starter agent has a mistake on purpose, so a threshold must be violated.
-code=0
-"$agenttremor" run hotel_booking.yaml --agent my_module:my_agent || code=$?
-[ "$code" -eq 1 ] || fail "run exited with $code, expected 1"
-
-"$agenttremor" report runs/*
-grep -q "FALSE_SUCCESS" runs/*/report.html || fail "the report shows no verdict"
+if [ $# -gt 0 ]; then
+    mkdir "$1"  # must be new, so that no old files are published
+    cp "$work"/dist/*.whl "$work"/dist/*.tar.gz "$1"
+fi
 echo "Package check passed."

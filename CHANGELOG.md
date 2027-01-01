@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+The first release on PyPI.
 
 - Project skeleton with `agenttremor --version` and `agenttremor --help`.
 - Scenario files are loaded and validated, with errors that name each bad field.
@@ -15,10 +17,10 @@
 - The trace records the final rows of every table.
 - `--trials N` repeats every fault and shows 95% Wilson intervals, per fault and
   overall.
-- False claims outside valid runs are now a rate, compared with
-  `max_false_success_rate`. Before, any such claim violated it.
+- False claims outside valid runs are a rate, compared with
+  `max_false_success_rate`.
 - Ctrl+C keeps the finished runs and marks the results as incomplete.
-- Saved results use format 3, so older results must be run again.
+- Saved results use format 3. Results saved by development versions must be run again.
 - `agenttremor compare` finds regressions between two results, and `agenttremor
   baseline` exports a baseline without agent messages.
 - `agenttremor run --output` chooses where results are saved.

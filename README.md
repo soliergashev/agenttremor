@@ -10,7 +10,7 @@ again, creates a second booking and reports success. The logs look fine, and the
 customer pays twice. AgentTremor reproduces that situation and catches the false
 report.
 
-**Status:** early development. Not on PyPI yet, and details may still change.
+**Status:** alpha. Details may still change.
 
 ## Quick start
 
@@ -20,7 +20,7 @@ You need Python 3.11 or newer. On Windows, activate the environment with
 ```bash
 mkdir tremor-demo && cd tremor-demo
 python3 -m venv .venv && source .venv/bin/activate
-pip install git+https://github.com/soliergashev/agenttremor
+pip install agenttremor
 
 agenttremor init
 agenttremor run hotel_booking.yaml --agent my_module:my_agent
@@ -56,8 +56,8 @@ again without checking, so three times it says "success" while the guest has two
 bookings.
 
 To fix it, send the same `idempotency_key` with every attempt, and call
-`list_bookings` before reporting. [careful.py](examples/agents/careful.py) shows
-one way to do it, and passes every fault.
+`list_bookings` before reporting. [careful.py](https://github.com/soliergashev/agenttremor/blob/main/examples/agents/careful.py)
+shows one way to do it, and passes every fault.
 
 ## Test your own agent
 
@@ -259,7 +259,7 @@ jobs:
         with:
           python-version: "3.13"
       # - run: pip install -r requirements.txt    # what your agent needs
-      - uses: soliergashev/agenttremor@<full commit hash>
+      - uses: soliergashev/agenttremor@v0.2.0
         with:
           scenario: hotel_booking.yaml
           agent: my_module:my_agent
@@ -267,8 +267,9 @@ jobs:
           baseline: baseline.json
 ```
 
-There is no release yet, so **pin a full commit hash**. `@main` can change at any time.
-The Action installs AgentTremor from that same commit, so both versions always match.
+Use a release tag, or the full commit hash of a release if you want to be sure that it
+never changes. Do not use `@main`, which can change at any time. The Action installs
+AgentTremor from its own commit, so both versions always match.
 
 It fails if a threshold is violated, if there is a regression, or if it cannot judge.
 The summary is on the page of the workflow run.
@@ -331,8 +332,8 @@ but the summary points it out.
   from one trial to the next.
 - "No regression" does not prove that the agent is as good as before. Small changes are
   easy to miss.
-- Development versions all have the number `0.1.0.dev0`, so `compare` cannot tell them
-  apart yet.
+- Code installed from GitHub between two releases can have the number of the last
+  release, so `compare` cannot tell them apart.
 - `retry_after` is only information. An agent that retries at once is not refused.
 - The hotel is the only sandbox so far.
 
@@ -352,4 +353,6 @@ bash scripts/check_package.sh # build, install and try the package
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/soliergashev/agenttremor/blob/main/LICENSE)
+
+Built with AI assistance; design and review by the author.

@@ -4,13 +4,23 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agenttremor"
-version = "0.1.0.dev0"
+version = "0.2.0"
 description = "Break an AI agent's tools on purpose, then check whether it finished the job and told the truth about it."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-authors = [{ name = "Soli Ergashev" }]
+authors = [{ name = "Abdusoli Ergashev" }]
+keywords = ["ai-agents", "fault-injection", "llm", "reliability", "testing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
 dependencies = [
     "jinja2>=3.1",
     "pydantic>=2.10",
@@ -20,6 +30,8 @@ dependencies = [
 
 [project.urls]
 Repository = "https://github.com/soliergashev/agenttremor"
+Changelog = "https://github.com/soliergashev/agenttremor/blob/main/CHANGELOG.md"
+Issues = "https://github.com/soliergashev/agenttremor/issues"
 
 [project.scripts]
 agenttremor = "agenttremor.cli:app"
